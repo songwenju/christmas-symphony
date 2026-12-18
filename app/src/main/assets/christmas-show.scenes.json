@@ -1,0 +1,175 @@
+{
+  "activeScenePath": "Sources/Scenes/Hi.usda",
+  "detail": "full",
+  "scenes": [
+    {
+      "bundlePath": "Sources/Scenes/Hi.usda",
+      "container": {
+        "appContainer": "Stage",
+        "bounded": false,
+        "contentHost": null,
+        "coordinateSystem": "right-handed, meters",
+        "editorType": "Stage",
+        "isDefault": false,
+        "showUISample": false,
+        "sizeDp": null,
+        "sizeMeters": null,
+        "source": "editor-viewport-container-settings",
+        "spaceRequirement": "FullSpace",
+        "unit": "DevicePoint",
+        "usageHint": "Use Stage for immersive unbounded 3D content."
+      },
+      "entities": [
+        {
+          "active": true,
+          "bounds": null,
+          "components": [],
+          "name": "ShowPreview",
+          "parentPath": "Root",
+          "path": "Root/ShowPreview",
+          "resources": {
+            "materials": [
+              {
+                "path": "Scenes/Hi/Root/ShowPreview/Material",
+                "type": "PHYSICALLY_BASED"
+              }
+            ]
+          },
+          "transform": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "type": "Entity"
+        },
+        {
+          "active": true,
+          "bounds": null,
+          "components": [],
+          "name": "Material",
+          "parentPath": "Root/ShowPreview",
+          "path": "Root/ShowPreview/Material",
+          "resources": {
+            "materials": [
+              {
+                "path": "Scenes/Hi/Root/ShowPreview/Material",
+                "type": "PHYSICALLY_BASED"
+              }
+            ]
+          },
+          "transform": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "type": "Entity"
+        }
+      ],
+      "entityCount": 2,
+      "guid": "4aae5fb8-40cf-42b6-a0c4-25941e898a7c",
+      "hierarchy": [
+        {
+          "active": true,
+          "children": [
+            {
+              "active": true,
+              "children": [],
+              "name": "Material",
+              "path": "Root/ShowPreview/Material",
+              "transform": {
+                "position": [
+                  0,
+                  0,
+                  0
+                ],
+                "rotation": [
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                "scale": [
+                  1,
+                  1,
+                  1
+                ]
+              },
+              "type": "Entity"
+            }
+          ],
+          "name": "ShowPreview",
+          "path": "Root/ShowPreview",
+          "transform": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "type": "Entity"
+        }
+      ],
+      "id": "scene:hi:1b5a132b5a6277d6",
+      "materialParameters": {
+        "Scenes/Hi/Root/ShowPreview/Material": {
+          "baseColor": [
+            1,
+            1,
+            1
+          ],
+          "metallic": 0,
+          "opacity": 1,
+          "roughness": 0.8500000238418579
+        }
+      },
+      "name": "Hi",
+      "rootCount": 1,
+      "sourcePath": "Sources/Scenes/Hi.usda",
+      "warnings": [],
+      "runtimeSceneKey": "Scenes/Hi"
+    }
+  ],
+  "schemaVersion": "0.1",
+  "scope": "bundle_scenes",
+  "source": "pack_editor_bundle",
+  "sourceTool": "export_bundle_scene_manifest",
+  "warnings": [],
+  "runtimeSceneRoot": "Sources"
+}
