@@ -43,13 +43,21 @@ import com.christmaswonderland.symphony.show.BAND_NAMES
 import com.christmaswonderland.symphony.game.Voice
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.PortalWorldComponent
 import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.content.SpatialView
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 private const val TAG = "SymphonyShow"
 private const val GREETING_PANEL = "ChristmasGreeting"
+private const val GIFT_PANEL = "ChristmasGiftHint"
+private const val GUIDE_PANEL = "ChristmasInteractionGuide"
+private const val OPENING_PANEL = "ChristmasOpening"
 
 /** 舞台/乐队固定在门户后方，开场不再缩放场景。 */
 private fun Entity.placeStage() {
@@ -99,72 +107,152 @@ fun SymphonyStage() {
                     onDragCancel = { controller.endDrag(cancel = true) },
                     onDrag = { controller.drag(it.dragAmount) },
                 )
+            }
+            .pointerInput(controller) {
+                detectSpatialTapGesture(context, TargetEntity.any { controller.acceptsGiftTap(it) }) {
+                    controller.openGift(it.targetEntity)
+                }
             },
         attachments = {
+            AttachmentPanel(OPENING_PANEL, size = IntSize(1400, 190)) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        BasicText("让音乐，点亮你的圣诞空间", style = TextStyle(color = Color(0xFFFFF3D9),
+                            fontSize = 64.sp, textAlign = TextAlign.Center))
+                    }
+                }
+            }
+            AttachmentPanel(GUIDE_PANEL, size = IntSize(1100, 360)) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                    Column(Modifier.fillMaxSize().background(Color(0xFFFFF3D9), RoundedCornerShape(20.dp))
+                        .border(2.dp, Color(0xFFF5D06A), RoundedCornerShape(20.dp)).padding(28.dp),
+                        verticalArrangement = Arrangement.Center) {
+                        BasicText("伸出手，加入这场圣诞演出", maxLines = 1, softWrap = false,
+                            style = TextStyle(color = Color(0xFF30233D), fontSize = 56.sp, lineHeight = 72.sp, fontWeight = FontWeight.Bold))
+                        BasicText("① 捏住人物拖近，松手回舞台\n② 拖到空凳旁松手，坐下并静音\n③ 捏住接盲盒，松手放下，点击开盖",
+                            maxLines = 3, softWrap = false,
+                            style = TextStyle(color = Color(0xFF51415F), fontSize = 44.sp, lineHeight = 60.sp),
+                            onTextLayout = { Log.d(TAG, "panel interaction guide: overflow=${it.hasVisualOverflow} size=${it.size}") })
+                    }
+                }
+            }
+            AttachmentPanel(GIFT_PANEL, size = IntSize(1100, 220)) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                    Column(Modifier.fillMaxSize().background(Color(0xFFFFF3D9), RoundedCornerShape(20.dp))
+                        .border(2.dp, Color(0xFFF5D06A), RoundedCornerShape(20.dp)).padding(28.dp),
+                        verticalArrangement = Arrangement.Center) {
+                        BasicText("圣诞老人送来的盲盒", style = TextStyle(color = Color(0xFF30233D), fontSize = 62.sp, fontWeight = FontWeight.Bold))
+                        BasicText("捏住接盲盒 · 点击开出 3D 乐手", style = TextStyle(color = Color(0xFF51415F), fontSize = 46.sp))
+                    }
+                }
+            }
             BAND_NAMES.forEach { (member, name) ->
                 val accent = when (member.voice) {
                     Voice.RED -> Color(0xFFFF6B7B)
                     Voice.BLUE -> Color(0xFF7FD8FF)
                     Voice.GOLD -> Color(0xFFF5D06A)
                 }
-                AttachmentPanel(member, size = IntSize(900, 230)) {
+                AttachmentPanel(member, size = IntSize(1100, 340)) {
                     // Attachment dimensions are pixels; use the same units for its typography.
                     CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
-                        Column(Modifier.fillMaxSize().background(Color(0xF2241C33), RoundedCornerShape(20.dp))
+                        Column(Modifier.fillMaxSize().background(Color(0xFFFFF3D9), RoundedCornerShape(20.dp))
                             .border(2.dp, accent, RoundedCornerShape(20.dp)).padding(32.dp),
                             verticalArrangement = Arrangement.Center) {
                             BasicText(name, maxLines = 1, softWrap = false,
-                                style = TextStyle(color = accent, fontSize = 58.sp, lineHeight = 76.sp, fontWeight = FontWeight.Bold),
+                                style = TextStyle(color = Color(0xFF30233D), fontSize = 80.sp, lineHeight = 102.sp, fontWeight = FontWeight.Bold),
                                 onTextLayout = { Log.d(TAG, "panel $name: overflow=${it.hasVisualOverflow} size=${it.size}") })
-                            BasicText("拖到椅子休息 · 拖回舞台继续", maxLines = 1, softWrap = false,
-                                style = TextStyle(color = Color(0xFFF0E2C4), fontSize = 36.sp, lineHeight = 50.sp),
+                            BasicText("捏住拖近 · 松手回舞台\n拖到空凳旁松手 · 坐下并静音", maxLines = 2, softWrap = false,
+                                style = TextStyle(color = Color(0xFF51415F), fontSize = 46.sp, lineHeight = 62.sp),
                                 onTextLayout = { Log.d(TAG, "panel hover instruction: overflow=${it.hasVisualOverflow} size=${it.size}") })
                         }
                     }
                 }
             }
-            AttachmentPanel(GREETING_PANEL, size = IntSize(1400, 440)) {
+            AttachmentPanel(GREETING_PANEL, size = IntSize(1400, 500)) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
-                    val colors = listOf(0xFFFF6B7B,0xFFF5D06A,0xFF79D9A1,0xFF7FD8FF,0xFFC5A2FF,0xFFFFA8CF)
+                    val colors = listOf(0xFFD54860,0xFFA87513,0xFF28865C,0xFF247FAD,0xFF8460BC,0xFFC95683)
                     val message = buildAnnotatedString {
                         "圣诞节快乐！".forEachIndexed { index, c ->
                             withStyle(SpanStyle(color = Color(colors[index % colors.size]))) { append(c) }
                         }
                     }
-                    Column(Modifier.fillMaxSize().background(Color(0xEC241C33), RoundedCornerShape(32.dp))
+                    Column(Modifier.fillMaxSize().background(Color(0xFFFFF3D9), RoundedCornerShape(32.dp))
                         .border(3.dp, Color(0xFFF5D06A), RoundedCornerShape(32.dp)).padding(40.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        BasicText("★  ★  ★", maxLines = 1, softWrap = false,
-                            style = TextStyle(color = Color(0xFFF5D06A), fontSize = 36.sp, lineHeight = 50.sp))
+                        BasicText("★  ★  ★  ★  ★", maxLines = 1, softWrap = false,
+                            style = TextStyle(color = Color(0xFFB88726), fontSize = 48.sp, lineHeight = 64.sp))
                         BasicText(message, maxLines = 1, softWrap = false,
-                            style = TextStyle(fontSize = 100.sp, lineHeight = 130.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                            style = TextStyle(fontSize = 200.sp, lineHeight = 240.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
                             onTextLayout = { Log.d(TAG, "panel Christmas greeting: overflow=${it.hasVisualOverflow} size=${it.size}") })
                         BasicText("谢谢你，陪我们一起奏响圣诞", maxLines = 1, softWrap = false,
-                            style = TextStyle(color = Color(0xFFF0E2C4), fontSize = 42.sp, lineHeight = 58.sp),
+                            style = TextStyle(color = Color(0xFF66546D), fontSize = 42.sp, lineHeight = 58.sp),
                             onTextLayout = { Log.d(TAG, "panel thanks: overflow=${it.hasVisualOverflow} size=${it.size}") })
                     }
                 }
             }
         },
         initial = { content, attachments ->
+          coroutineScope {
+            attachments.entity(OPENING_PANEL)?.let { controller.attachOpening(it, content) }
             Log.i(TAG, "loading stage")
-            val stageRoot = try {
-                Entity.loadSuspend(uriString = "asset://christmas-stage.glb")
-            } catch (t: Throwable) {
-                Log.e(TAG, "stage load failed", t)
-                null
+            suspend fun loadAsset(name: String): Entity {
+                val start = android.os.SystemClock.elapsedRealtime()
+                return Entity.loadSuspend(uriString = "asset://$name").also {
+                    Log.i(TAG, "asset ready: $name in ${android.os.SystemClock.elapsedRealtime()-start}ms")
+                }
             }
-            val bandRoot = try {
-                Entity.loadSuspend(uriString = "asset://christmas-band.glb")
-            } catch (t: Throwable) {
-                Log.e(TAG, "band load failed", t)
-                null
+            // Show the small portal while independent stage assets load concurrently.
+            val portal = async { loadAsset("glow-portal.glb") }
+            val emblem = async { loadAsset("christmas-opening-emblem.glb") }
+            val treeLoads = List(2) { async { loadAsset("tripo-lit-fir.glb") } }
+            val stage = async {
+                try { loadAsset("christmas-stage.glb") }
+                catch (t: Exception) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    Log.e(TAG, "stage load failed", t)
+                    null
+                }
             }
-            val portalRoot = Entity.loadSuspend(uriString = "asset://glow-portal.glb")
+            val band = async {
+                try { loadAsset("christmas-band.glb").apply { enabled = false } }
+                catch (t: Exception) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    Log.e(TAG, "band load failed", t)
+                    null
+                }
+            }
+            val chairLoads = List(4) { async { loadAsset("rest-chair.glb") } }
+            val boxLoad = async { loadAsset("blind-boxes.glb") }
+            val portalRoot = portal.await()
             val world = Entity().apply {
                 setName("ChristmasPortalWorld")
                 components.set(TransformComponent())
                 components.set(PortalWorldComponent())
+            }
+            content.addEntity(world)
+            content.addEntity(portalRoot)
+            controller.attachPortal(portalRoot, world)
+            controller.attachOpeningEmblem(emblem.await(), content)
+            Log.i(TAG, "opening portal visible while stage loads")
+            val stageRoot = stage.await()
+            val bandRoot = band.await()
+            stageRoot?.let { stageEntity ->
+                for ((index, name) in listOf("BigTreeL", "BigTreeR").withIndex()) {
+                    val oldTree = requireNotNull(stageEntity.findDeep(name))
+                    oldTree.components.get(ModelComponent::class.java)?.isVisible = false
+                    oldTree.findDeep("${name}_TreeStar")?.components?.get(ModelComponent::class.java)?.isVisible = false
+                    val tree = treeLoads[index].await().apply { setName("Tripo$name") }
+                    for (suffix in listOf("", "Red", "Green", "Cyan", "Violet")) {
+                        oldTree.findDeep("${name}_TreeLamp$suffix")?.let { lamp ->
+                            lamp.enabled = false
+                            lamp.setName("Legacy${name}_TreeLamp$suffix")
+                        }
+                        tree.findDeep("TreeLamp$suffix")?.setName("${name}_TreeLamp$suffix")
+                    }
+                    // 灯珠与树共用模型坐标和变换，锚点落在真实枝叶表面。
+                    oldTree.addChild(tree)
+                }
             }
             // 门洞只改变可见区域；舞台和树的真实尺寸、相对位置始终固定。
             stageRoot?.let {
@@ -175,15 +263,19 @@ fun SymphonyStage() {
                 it.placeStage()
                 world.addChild(it)
             }
-            content.addEntity(world)
-            content.addEntity(portalRoot)
             if (stageRoot != null && bandRoot != null) {
-                controller.attachPortal(portalRoot, world)
+                val chairs = chairLoads.map { it.await() }
+                val blindBoxes = boxLoad.await()
                 controller.attachStage(stageRoot, bandRoot, content,
-                    BAND_NAMES.keys.mapNotNull { member -> attachments.entity(member)?.let { member to it } }.toMap())
+                    BAND_NAMES.keys.mapNotNull { member -> attachments.entity(member)?.let { member to it } }.toMap(), chairs, blindBoxes)
+                // 初始化出场状态后再发布，等待资源期间绝不显示默认四人姿态。
+                bandRoot.enabled = true
                 attachments.entity(GREETING_PANEL)?.let { controller.attachGreeting(it, content) }
+                attachments.entity(GUIDE_PANEL)?.let { controller.attachInteractionGuide(it, content) }
+                attachments.entity(GIFT_PANEL)?.let { controller.attachGiftHint(it) }
                 Log.i(TAG, "stage ready")
             }
+          }
         },
     )
 }

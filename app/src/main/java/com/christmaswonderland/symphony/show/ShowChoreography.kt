@@ -6,6 +6,20 @@ import kotlin.math.sin
 
 /** Audio-clock cues shared by rendering and the device-independent checks. */
 internal object ShowChoreography {
+    /** Same phase reset as the stems and band animation, including the ensemble restart. */
+    fun musicTime(now: Double): Double = when {
+        now < ShowTimeline.DRUMMER_IN -> 0.0
+        now < ShowTimeline.ENSEMBLE_START -> now - ShowTimeline.DRUMMER_IN
+        else -> now - ShowTimeline.ENSEMBLE_START
+    }
+
+    fun festiveLight(now: Double): Float {
+        if (now < ShowTimeline.DRUMMER_IN) return .22f
+        if (now >= ShowTimeline.FINALE_END) return .85f
+        val pulse = kotlin.math.exp(-(musicTime(now) % ShowTimeline.BEAT) / ShowTimeline.BEAT * 4.5).toFloat()
+        return .22f + (if (now >= ShowTimeline.ENSEMBLE_START) 1.8f else 1.25f) * pulse + .35f * climax(now)
+    }
+
     /** 副歌高潮包络: 门洞外扩、雪势增强、灯扫与礼物齐发都挂在这一条曲线上。 */
     fun climax(now: Double): Float = when {
         now < CLIMAX_START || now > CLIMAX_END -> 0f
@@ -33,9 +47,9 @@ internal object ShowChoreography {
             950f + 550f * opening + 150f * ensemble * phrase - 180f * curtain,
             280f + 240f * opening + 200f * ensemble + 180f * climax - 350f * curtain,
             650f + 450f * opening + 260f * ensemble * phrase + 180f * climax - 320f * curtain,
-            floatArrayOf(1f, 0.92f + 0.03f * ensemble, 0.82f + 0.08f * ensemble),
-            floatArrayOf(lerp(0.52f, 0.74f, climax), lerp(0.68f, 0.46f, climax), 1f),
-            floatArrayOf(1f, lerp(0.78f, 0.60f, climax), lerp(0.50f, 0.32f, climax)),
+            floatArrayOf(1f, .98f, .96f),
+            floatArrayOf(.64f, .76f, 1f),
+            floatArrayOf(1f, .94f, .86f),
         )
     }
 
@@ -75,27 +89,42 @@ internal object ShowChoreography {
         }
         // The deer pulls along the flight path; Santa turns independently toward the audience.
         val yaw = if (direction == 1) 0f else 180f
-        // The sky lane sits behind the trees so the entire sleigh fits in the headset view.
-        return SantaCue(((-10.5 + 21*t)*direction).toFloat(),
-            (5.1 + .20*sin(t*PI)).toFloat(), -7.5f, yaw, -90f-yaw,
+        // Cross in front of the stage; the audience layer avoids backdrop/portal occlusion.
+        return SantaCue(((-3.7 + 7.4*t)*direction).toFloat(),
+            2.45f - .75f*smooth(t), .35f, yaw, -90f-yaw,
             (68 + 12*sin(elapsed*5.5)).toFloat())
     }
 
     /** 第二批礼物对准副歌高潮, 在灯光最亮、雪势最大时飞向观众。 */
     val giftLaunches = listOf(5.2, 6.0, 6.8, 7.6, 18.4, 19.15, 19.9, 20.65)
+    const val GIFT_FLIGHT_DURATION = 3.6
+    private val giftLanding = run {
+        val random = java.util.Random(20261219L)
+        val places = ArrayList<Pair<Float, Float>>()
+        repeat(giftLaunches.size) {
+            var candidate: Pair<Float, Float>
+            do {
+                candidate = (random.nextFloat()*2.4f-1.2f) to (1.62f+random.nextFloat()*1.05f)
+            } while (places.any { (x,z) -> kotlin.math.hypot(x-candidate.first,z-candidate.second) < .40f })
+            places += candidate
+        }
+        places
+    }
+    fun giftLandingYaw(index: Int) = ((index*137+29)%90-45).toFloat()
     data class GiftCue(val x: Float, val y: Float, val z: Float, val scale: Float, val spin: Float)
     fun gift(index: Int, elapsed: Double): GiftCue? {
         val launch = giftLaunches[index]
         val age = elapsed - launch
-        if (age < 0 || age >= 2.5) return null
+        if (age < 0) return null
         val santa = santa(launch) ?: return null
-        val t = (age / 2.5).toFloat()
-        val targetX = ((index % 4) - 1.5f) * .65f
+        val t = (age / GIFT_FLIGHT_DURATION).toFloat().coerceAtMost(1f)
+        val (targetX, targetZ) = giftLanding[index]
+        val launchZ = (santa.z + .25f).coerceAtLeast(1.15f)
         return GiftCue(santa.x + (targetX-santa.x)*t,
-            santa.y + .16f - (santa.y - .85f)*t*t,
-            santa.z + .25f + (1.9f - santa.z - .25f)*t,
-            if (t < .85f) 1f else (1f-t)/.15f,
-            t*240f)
+            santa.y + .16f - (santa.y + .16f - .34f)*t*t,
+            launchZ + (targetZ - launchZ)*t,
+            1f,
+            t*(195f+index*31f))
     }
 
     private fun smooth(t: Double): Float = (t*t*(3-2*t)).toFloat()

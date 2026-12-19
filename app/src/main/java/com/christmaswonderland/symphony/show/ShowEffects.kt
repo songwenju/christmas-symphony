@@ -2,14 +2,23 @@ package com.christmaswonderland.symphony.show
 
 import com.christmaswonderland.symphony.content.findDeep
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.container.SpatialViewContent
+import com.pico.spatial.core.ecs.CollisionComponent
+import com.pico.spatial.core.ecs.InteractableComponent
+import com.pico.spatial.core.ecs.ViewCoordinateSpace
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
+import com.pico.spatial.core.ecs.resource.Material
+import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
+import com.pico.spatial.core.ecs.resource.ShapeResource
+import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.ui.geometry.Offset3D
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -17,6 +26,9 @@ import kotlin.math.sin
 
 private const val SNOW_MIN_Y = 0.05f
 private const val SNOW_HEIGHT = 5.8f
+
+internal fun blindBoxFigureOrder(random: kotlin.random.Random = kotlin.random.Random.Default) =
+    List(8) { it }.shuffled(random)
 
 private class SnowFlake(
     val entity: Entity,
@@ -47,16 +59,17 @@ private class ConfettiPiece(
  * closing confetti rain. Every position is a pure function of the show clock so resuming or
  * restarting reproduces the same frames.
  */
-internal class ShowEffects(root: Entity, audienceRoot: Entity) {
+internal class ShowEffects(private val root: Entity, private val audienceRoot: Entity, private val content: SpatialViewContent, private val blindBoxes: Entity) {
     private val rnd = java.util.Random(20261218L)
 
     // ---------------------------------------------------------------- snow
     private val snowMaterial = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
         setBaseColor(Color4(0.95f, 0.97f, 1.0f, 1f))
+        setApplyToneMapping(false)
         setOpacity(0f)
     }
-    private val snowSmall = MeshResource.createSphere(0.012f)
-    private val snowLarge = MeshResource.createSphere(0.018f)
+    private val snowSmall = MeshResource.createSphere(0.015f)
+    private val snowLarge = MeshResource.createSphere(0.022f)
     private val flakes = ArrayList<SnowFlake>(SNOW_COUNT)
     private var snowVisible = false
     private var snowOpacity = 0f
@@ -64,7 +77,7 @@ internal class ShowEffects(root: Entity, audienceRoot: Entity) {
     private var lastSnowNow = 0.0
 
     // ---------------------------------------------------------------- santa + reindeer
-    private val santaRoot = Entity().apply { setName("SantaSleigh"); components.set(TransformComponent()) }
+    private val santaRoot = Entity().apply { setName("ProceduralSantaSleigh"); components.set(TransformComponent()) }
     private val santaParts = ArrayList<Entity>()
     private val trailParts = ArrayList<Entity>()
     private var santaVisible = false
@@ -72,7 +85,24 @@ internal class ShowEffects(root: Entity, audienceRoot: Entity) {
     private val santaGlb: Entity? = root.findDeep("SantaSleigh")
     private var santaGlbVisible = false
     private var greetingArm: Entity? = null
+    private val deerLegs = ArrayList<TransformComponent>()
     private val gifts = ArrayList<Entity>()
+    private val giftLids = ArrayList<Entity>()
+    private val giftSurprises = ArrayList<Entity>()
+    private val giftIds = mutableMapOf<Long, Int>()
+    private val giftCount = ShowChoreography.giftLaunches.size
+    private val figureOrder = blindBoxFigureOrder()
+    private val caughtGifts = BooleanArray(giftCount)
+    private val openedGifts = BooleanArray(giftCount)
+    private val giftOpenProgress = FloatArray(giftCount)
+    private val giftOpenedAt = DoubleArray(giftCount) { Double.NaN }
+    private var lastGiftElapsed = 0.0
+    private var draggingGift: Int? = null
+    private var giftDragOrigin: Vector3? = null
+    private var hoveredGift: Int? = null
+    private var giftHint: Entity? = null
+    private var giftHintsDismissed = false
+    val isDraggingGift: Boolean get() = draggingGift != null
 
     // ---------------------------------------------------------------- confetti
     private val confettiMeshes = MeshResource.createBox(Vector3(0.052f, 0.030f, 0.008f))
@@ -87,12 +117,44 @@ internal class ShowEffects(root: Entity, audienceRoot: Entity) {
     private var confettiVisible = false
 
     init {
-        buildSnow(audienceRoot)
+        // 门后的雪必须属于 PortalWorld；放在观众层会被门洞遮掉。
+        buildSnow(root)
+        // Santa crosses inside the portal's view; keep it in the same world as the stage.
         buildSanta(root)
+        santaGlb?.setParent(root)
         buildConfetti(audienceRoot)
+        // Traditional ribbon gifts sit on the floor beside the stage, clear of performers.
+        val decor = listOf(Vector3(-2.10f,.165f,.88f), Vector3(-2.49f,.135f,.70f),
+            Vector3(-2.27f,.155f,1.14f), Vector3(2.10f,.135f,.88f),
+            Vector3(2.49f,.115f,.70f), Vector3(2.27f,.145f,1.14f))
+        decor.forEachIndexed { index,p -> root.findDeep("Gift$index")?.let { gift ->
+            gift.components.get(TransformComponent::class.java)?.setPosition(p)
+        } }
         buildGiftRain(audienceRoot)
         prepareGreetingArm()
+        prepareDeerLegs()
         santaGlb?.let { setVisible(it, false) }
+    }
+
+    private fun prepareDeerLegs() {
+        val deer = santaGlb?.findDeep("Reindeer") ?: return
+        val suffixes = listOf("0.21", "0.2-1", "-0.181", "-0.18-1")
+        suffixes.forEachIndexed { index, suffix ->
+            val shoulder = Vector3(if (index < 2) .20f else -.18f, -.07f, if (index % 2 == 0) -.11f else .11f)
+            val pivot = Entity().apply {
+                setName("DeerStride$index")
+                components.set(TransformComponent().apply { setPosition(shoulder) })
+            }
+            deer.addChild(pivot)
+            for (prefix in listOf("DeerLeg", "DeerKnee", "DeerHoof")) {
+                val part = deer.findDeep(prefix + suffix) ?: continue
+                val transform = part.components.get(TransformComponent::class.java) ?: continue
+                val p = transform.position
+                part.setParent(pivot)
+                transform.setPosition(Vector3(p.x-shoulder.x, p.y-shoulder.y, p.z-shoulder.z))
+            }
+            deerLegs.add(pivot.components.get(TransformComponent::class.java)!!)
+        }
     }
 
     private fun prepareGreetingArm() {
@@ -114,36 +176,186 @@ internal class ShowEffects(root: Entity, audienceRoot: Entity) {
     }
 
     private fun buildGiftRain(root: Entity) {
+        val figures = List(giftCount) { requireNotNull(blindBoxes.findDeep("CollectibleFigure$it")) }
         val box = MeshResource.createBox(Vector3(1f,1f,1f))
         val ball = MeshResource.createSphere(1f)
-        val colors = listOf(unlit(.80f,.07f,.13f),unlit(.08f,.47f,.28f),unlit(.93f,.57f,.16f))
-        val ribbon = unlit(1f,.82f,.42f)
-        repeat(ShowChoreography.giftLaunches.size) { index ->
+        val cylinder = MeshResource.createCylinder(1f,1f)
+        val colors = listOf(luxury(.36f,.025f,.055f), luxury(.025f,.22f,.12f),
+            luxury(.035f,.10f,.30f), luxury(.82f,.70f,.48f),
+            luxury(.88f,.85f,.78f), luxury(.27f,.035f,.19f),
+            luxury(.025f,.35f,.34f), luxury(.43f,.22f,.065f,.38f,.30f))
+        val ribbon = luxury(.83f,.59f,.25f, .78f, .24f)
+        repeat(giftCount) { index ->
+            val w = .23f; val h = .29f; val d = .19f
+            val color = colors[index % colors.size]
             val gift = Entity().apply {
                 setName("AudienceGift$index")
                 components.set(TransformComponent())
+                components.set(InteractableComponent())
+                components.set(CollisionComponent(
+                    collisionShape = listOf(ShapeResource.createBox(Vector3(w+.06f, h+.10f, d+.06f))),
+                    physicsMaterial = PhysicsMaterialResource(),
+                ))
             }
             root.addChild(gift)
-            part(gift,box,colors[index%colors.size],0f,0f,0f,.18f,.16f,.16f,list=null)
-            part(gift,box,ribbon,0f,0f,0f,.03f,.17f,.17f,list=null)
-            part(gift,box,ribbon,0f,0f,0f,.19f,.03f,.17f,list=null)
-            for (side in listOf(-1,1)) part(gift,ball,ribbon,.036f*side,.10f,0f,.045f,.024f,.028f,list=null)
+            val body = requireNotNull(blindBoxes.findDeep("BlindBoxBody$index"))
+            body.setName("GiftBox$index")
+            gift.addChild(body)
+            val lining = unlit(.96f,.90f,.76f)
+            val lid = requireNotNull(blindBoxes.findDeep("BlindBoxLid$index"))
+            lid.setName("GiftLid$index")
+            gift.addChild(lid)
+            giftLids += lid
+            val surprise = Entity().apply {
+                setName("GiftSurprise$index")
+                components.set(TransformComponent())
+                enabled = false
+            }
+            gift.addChild(surprise)
+            val cone = MeshResource.createCone(1f,1f)
+            val figure = figures[figureOrder[index]]
+            figure.setName("CollectibleFigure$index")
+            surprise.addChild(figure)
+            // A layered snow-covered music-box scene rises clear of the open rim.
+            val snow = unlit(.96f,.98f,1f)
+            val warm = unlit(1f,.78f,.30f)
+            val green = luxury(.025f,.32f,.16f,.12f,.45f)
+            part(surprise,cylinder,ribbon,0f,-.022f,0f,.090f,.014f,.078f,list=null)
+            part(surprise,cylinder,snow,0f,-.012f,0f,.086f,.010f,.074f,list=null)
+            // Lights and snowbanks frame the center piece without covering it.
+            repeat(8) { light ->
+                val angle = light*2*PI/8
+                part(surprise,ball,warm,(.077*sin(angle)).toFloat(),-.005f,(.066*cos(angle)).toFloat(),
+                    .005f,.005f,.005f,list=null)
+            }
+            for (side in listOf(-1,1)) {
+                val x = side*.062f
+                part(surprise,ball,snow,x,0f,-.033f,.021f,.011f,.016f,list=null)
+                part(surprise,cone,green,x,.021f,-.035f,.020f,.045f,.020f,list=null)
+                part(surprise,cone,green,x,.048f,-.035f,.014f,.034f,.014f,list=null)
+                part(surprise,ball,warm,x,.067f,-.035f,.005f,.005f,.005f,list=null)
+                part(surprise,box,colors[(index+side+colors.size)%colors.size],x,.014f,.035f,.020f,.028f,.016f,list=null)
+                part(surprise,box,lining,x,.014f,.0435f,.016f,.023f,.001f,list=null)
+                part(surprise,ball,color,x,.014f,.0445f,.005f,.006f,.001f,list=null)
+                // Floating gilded notes, connected stems and snow sparkles.
+                part(surprise,ball,ribbon,side*.072f,.116f,.004f,.010f,.006f,.004f,roll=25f,list=null)
+                part(surprise,box,ribbon,side*.072f+.008f,.132f,.004f,.003f,.034f,.003f,list=null)
+                part(surprise,box,ribbon,side*.072f+.014f,.147f,.004f,.013f,.003f,.003f,roll=-20f,list=null)
+            }
+            giftSurprises += surprise
+            fun record(entity: Entity) {
+                giftIds[entity.getUUID()] = index
+                entity.getChildren().forEach { record(it) }
+            }
+            record(gift)
             gift.enabled = false
             gifts += gift
         }
     }
 
     private fun updateGifts(elapsed: Double) {
+        lastGiftElapsed = elapsed
         gifts.forEachIndexed { index, gift ->
             val cue = ShowChoreography.gift(index, elapsed)
-            if (cue != null) gift.components.get(TransformComponent::class.java)?.let {
+            if (cue != null && !caughtGifts[index] && draggingGift != index) gift.components.get(TransformComponent::class.java)?.let {
                 it.setPosition(Vector3(cue.x,cue.y,cue.z))
-                it.setEulerAngles(EulerAngles(pitch=cue.spin*.6f,yaw=cue.spin,roll=cue.spin*.35f))
+                it.setEulerAngles(if (elapsed >= ShowChoreography.giftLaunches[index] + ShowChoreography.GIFT_FLIGHT_DURATION)
+                    EulerAngles(yaw=ShowChoreography.giftLandingYaw(index)) else EulerAngles(pitch=cue.spin*.6f,yaw=cue.spin,roll=cue.spin*.35f))
                 it.setScaleVector(Vector3(cue.scale,cue.scale,cue.scale))
             }
-            if (gift.enabled != (cue != null)) gift.enabled = cue != null
+            val visible = cue != null || caughtGifts[index] || draggingGift == index
+            if (gift.enabled != visible) gift.enabled = visible
+            if (openedGifts[index]) {
+                val progress = ((elapsed - giftOpenedAt[index]) / .45).toFloat().coerceIn(0f,1f)
+                giftOpenProgress[index] = progress
+                giftLids[index].components.get(TransformComponent::class.java)!!.apply {
+                    setEulerAngles(EulerAngles(pitch = -110f*progress))
+                }
+                giftSurprises[index].enabled = true
+                giftSurprises[index].components.get(TransformComponent::class.java)!!.apply {
+                    setPosition(Vector3(0f,.035f+.20f*progress,0f))
+                    setScaleVector(Vector3(progress,progress,progress))
+                    setEulerAngles(EulerAngles(yaw = 7f*sin((elapsed-giftOpenedAt[index])*1.2).toFloat()*progress))
+                }
+            }
         }
+        updateGiftHint()
     }
+
+    fun attachGiftHint(entity: Entity) {
+        giftHint = entity
+        if (entity.components.get(TransformComponent::class.java) == null) entity.components.set(TransformComponent())
+        audienceRoot.addChild(entity)
+        entity.enabled = false
+    }
+
+    fun acceptsGift(entity: Entity) = giftIds[entity.getUUID()]?.let { gifts[it].enabled } == true
+    fun hoverGift(id: Long?) {
+        hoveredGift = id?.let { giftIds[it] }?.takeIf { gifts[it].enabled && !openedGifts[it] }
+        updateGiftHint()
+    }
+
+    fun beginGiftDrag(entity: Entity?): Boolean {
+        val index = entity?.let { giftIds[it.getUUID()] }?.takeIf { gifts[it].enabled } ?: return false
+        if (draggingGift != null) return false
+        draggingGift = index
+        giftDragOrigin = gifts[index].components.get(TransformComponent::class.java)!!.position
+        return true
+    }
+
+    fun dragGift(delta: Offset3D) {
+        val index = draggingGift ?: return
+        val space = content.localSpatialCoordinateSpace
+        fun local(p: Vector3) = root.convertPositionFrom(content.convertPosition(p, ViewCoordinateSpace.Local, space), space.origin)
+        val a = local(Vector3(delta.x,delta.y,delta.z))
+        val b = local(Vector3(0f,0f,0f))
+        gifts[index].components.get(TransformComponent::class.java)!!.apply {
+            val p = position
+            setPosition(Vector3((p.x+a.x-b.x).coerceIn(-3f,3f), (p.y+a.y-b.y).coerceIn(.25f,2.5f), (p.z+a.z-b.z).coerceIn(1.15f,2.8f)))
+            setEulerAngles(EulerAngles())
+            setScaleVector(Vector3(1f,1f,1f))
+        }
+        updateGiftHint()
+    }
+
+    fun endGiftDrag(cancel: Boolean): Boolean {
+        val index = draggingGift ?: return false
+        if (cancel) giftDragOrigin?.let { gifts[index].components.get(TransformComponent::class.java)!!.setPosition(it) }
+        else caughtGifts[index] = true
+        draggingGift = null
+        giftDragOrigin = null
+        updateGiftHint()
+        return true
+    }
+
+    fun openGift(entity: Entity?) {
+        val index = entity?.let { giftIds[it.getUUID()] }?.takeIf { gifts[it].enabled } ?: return
+        caughtGifts[index] = true
+        if (!openedGifts[index]) giftOpenedAt[index] = lastGiftElapsed
+        openedGifts[index] = true
+        giftHintsDismissed = true
+        gifts[index].components.get(TransformComponent::class.java)!!.setEulerAngles(EulerAngles())
+        hoveredGift = null
+        giftHint?.enabled = false
+    }
+
+    private fun updateGiftHint() {
+        val hint = giftHint ?: return
+        val index = draggingGift ?: hoveredGift ?: 0.takeIf { gifts.firstOrNull()?.enabled == true }
+        val visible = !giftHintsDismissed && index != null && gifts[index].enabled && !openedGifts[index]
+        if (visible && index != null) {
+            val p = gifts[index].components.get(TransformComponent::class.java)!!.position
+            hint.components.get(TransformComponent::class.java)!!.setPosition(Vector3(p.x,p.y+.30f,p.z+.12f))
+        }
+        hint.enabled = visible
+    }
+
+    private fun luxury(r: Float, g: Float, b: Float, metallic: Float = .10f, roughness: Float = .38f) =
+        PhysicallyBasedMaterial.create(BlendingMode.OPAQUE).apply {
+            setBaseColor(Color4(r,g,b,1f))
+            setMetallic(metallic)
+            setRoughness(roughness)
+        }
 
     private fun unlit(r: Float, g: Float, b: Float, opacity: Float = 1f): UnlitMaterial =
         UnlitMaterial.create(if (opacity < 1f) BlendingMode.TRANSPARENT else BlendingMode.OPAQUE).apply {
@@ -160,8 +372,8 @@ internal class ShowEffects(root: Entity, audienceRoot: Entity) {
 
     private fun buildSnow(root: Entity) {
         repeat(SNOW_COUNT) { index ->
-            val x = -5.0f + rnd.nextFloat() * 10.0f
-            val z = -5.0f + rnd.nextFloat() * 5.8f
+            val x = -4.0f + rnd.nextFloat() * 8.0f
+            val z = -4.6f + rnd.nextFloat() * 5.4f
             val y0 = rnd.nextFloat() * SNOW_HEIGHT
             val speed = 0.42f + rnd.nextFloat() * 0.55f
             val sway = 0.10f + rnd.nextFloat() * 0.30f
@@ -182,18 +394,19 @@ internal class ShowEffects(root: Entity, audienceRoot: Entity) {
     private fun part(
         parent: Entity,
         mesh: MeshResource,
-        material: UnlitMaterial,
+        material: Material,
         x: Float, y: Float, z: Float,
         sx: Float, sy: Float, sz: Float,
         roll: Float = 0f,
         list: MutableList<Entity>? = santaParts,
+        yaw: Float = 0f,
     ) {
         val e = Entity().apply {
             setName("SantaPart${santaParts.size}")
             components.set(
                 TransformComponent().apply {
                     setPosition(Vector3(x, y, z))
-                    setEulerAngles(EulerAngles(pitch = 0f, yaw = 0f, roll = roll))
+                    setEulerAngles(EulerAngles(pitch = 0f, yaw = yaw, roll = roll))
                     setScaleVector(Vector3(sx, sy, sz))
                 }
             )
@@ -295,6 +508,23 @@ internal class ShowEffects(root: Entity, audienceRoot: Entity) {
 
     /** Hides all particles again (used on restart/resume). */
     fun reset() {
+        draggingGift = null
+        hoveredGift = null
+        giftDragOrigin = null
+        caughtGifts.fill(false)
+        openedGifts.fill(false)
+        giftOpenProgress.fill(0f)
+        giftOpenedAt.fill(Double.NaN)
+        lastGiftElapsed = 0.0
+        giftHint?.enabled = false
+        giftHintsDismissed = false
+        gifts.indices.forEach { index ->
+            giftLids[index].components.get(TransformComponent::class.java)!!.apply {
+                setEulerAngles(EulerAngles())
+            }
+            giftSurprises[index].enabled = false
+        }
+        deerLegs.forEach { it.setEulerAngles(EulerAngles()) }
         gifts.forEach { it.enabled = false }
         snowOpacity = 0f
         snowFall = 0.0
@@ -398,6 +628,10 @@ internal class ShowEffects(root: Entity, audienceRoot: Entity) {
             ?.setEulerAngles(EulerAngles(pitch=0f,yaw=cue.bodyYaw,roll=0f))
         greetingArm?.components?.get(TransformComponent::class.java)
             ?.setEulerAngles(EulerAngles(pitch=0f,yaw=0f,roll=cue.wave))
+        deerLegs.forEachIndexed { index, leg ->
+            val phase = if (index == 0 || index == 3) 0.0 else PI
+            leg.setEulerAngles(EulerAngles(roll = (28 * sin(finaleElapsed * 8 + phase)).toFloat()))
+        }
     }
 
     private fun updateConfetti(confettiElapsed: Double) {
@@ -430,7 +664,7 @@ internal class ShowEffects(root: Entity, audienceRoot: Entity) {
     }
 
     companion object {
-        private const val SNOW_COUNT = 200
+        private const val SNOW_COUNT = 420
         private const val CONFETTI_COUNT = 120
     }
 }

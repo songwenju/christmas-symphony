@@ -14,11 +14,11 @@ internal class SeatAssignments {
         return true
     }
 
-    fun drop(chair: Int?, onStage: Boolean) {
+    fun drop(chair: Int?) {
         val member = dragging ?: return
         if (chair != null && chair in 0..3 && seats.none { it.key != member && it.value == chair }) {
             seats[member] = chair
-        } else if (chair == null && onStage) {
+        } else {
             seats.remove(member)
         }
         dragging = null

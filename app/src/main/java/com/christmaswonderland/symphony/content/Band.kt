@@ -186,8 +186,15 @@ internal class BandDirector(
         poses[rig.member]?.forEach { (entity, controller) ->
             val isBody = entity.getName().endsWith("_Body")
             val isHead = entity == rig.head
+            // Keep faces at their authored rest shape; only the whole head follows the bow.
+            if (isHead && name in listOf("Nod", "Sing")) {
+                controller.setBlendShapeWeight(name, 0f)
+                return@forEach
+            }
             val supported = name == "Bow" || (isBody && name == "Breath") ||
                 (isBody && rig.member != Member.DRUMS && name in listOf("StrumUp", "StrumDown", "Fret")) ||
+                // The neck cut includes the top of the fretting hand; both meshes follow it.
+                (isHead && rig.member != Member.DRUMS && name == "Fret") ||
                 (isHead && name == "Nod") || (isHead && rig.member == Member.VOCAL && name == "Sing")
             if (supported) controller.setBlendShapeWeight(name, value)
         }
@@ -207,9 +214,14 @@ internal class BandDirector(
     }
 
     /** The waist morph bends body, head and hands together, keeping feet planted. */
-    fun bow(amount: Float) {
+    fun bow(amount: Float, drummerStep: Float = 1f) {
         for (rig in binding.rigs.values) {
-            rig.root.transformOrNull()?.setPosition(rig.basePosition)
+            val p = rig.basePosition
+            // Step left of the stationary kit, still on the drum riser.
+            val position = if (rig.member == Member.DRUMS) {
+                Vector3(p.x - .70f * drummerStep, p.y, p.z)
+            } else p
+            rig.root.transformOrNull()?.setPosition(position)
             rig.root.transformOrNull()?.setEulerAngles(rig.baseRoot)
             rig.armL?.transformOrNull()?.setEulerAngles(rig.baseArmL)
             rig.armR?.transformOrNull()?.setEulerAngles(rig.baseArmR)
@@ -336,13 +348,11 @@ internal class BandDirector(
                 }
                 Member.DRUMS -> {
                     headPitch = 2.6f * (pressA + pressB).toFloat()
-                    // 每次击鼓身体随节奏下沉, 是整支乐队的时间基准。
-                    rootPitch = 1.2f * (pressA + pressB).toFloat() + 0.8f * ack
-                    // 前臂+鼓槌绕肘部挥动: 拍点拍下去(press=1 时压低), 拍间弹起; 左右手交替(负 pitch 朝前)
-                    armLPitch = -(46f - 40f * pressA.toFloat())
-                    armRPitch = -(46f - 40f * pressB.toFloat())
-                    rootRoll = 1.2f * memberSway
-                    bob = 0.005f * pressA.toFloat()
+                    // Stick tips land on the snare (left) and elevated tom (right).
+                    // Keep the torso planted because the kit is a separate stage entity.
+                    armLPitch = -53f + 40f * pressA.toFloat()
+                    armRPitch = -70f + 36f * pressB.toFloat()
+                    armRYaw = -15f
                 }
                 Member.BASS -> {
                     rootRoll = 1.4f * memberSway
@@ -418,17 +428,18 @@ internal class BandDirector(
                     roll = rig.baseHead.roll,
                 )
             )
+            val armEnergy = if (member == Member.DRUMS) play[index] else energy
             rig.armL?.transformOrNull()?.setEulerAngles(
                 EulerAngles(
-                    pitch = rig.baseArmL.pitch + armLPitch * energy,
-                    yaw = rig.baseArmL.yaw + armLYaw * energy,
+                    pitch = rig.baseArmL.pitch + armLPitch * armEnergy,
+                    yaw = rig.baseArmL.yaw + armLYaw * armEnergy,
                     roll = rig.baseArmL.roll,
                 )
             )
             rig.armR?.transformOrNull()?.setEulerAngles(
                 EulerAngles(
-                    pitch = rig.baseArmR.pitch + armRPitch * energy,
-                    yaw = rig.baseArmR.yaw + armRYaw * energy,
+                    pitch = rig.baseArmR.pitch + armRPitch * armEnergy,
+                    yaw = rig.baseArmR.yaw + armRYaw * armEnergy,
                     roll = rig.baseArmR.roll,
                 )
             )

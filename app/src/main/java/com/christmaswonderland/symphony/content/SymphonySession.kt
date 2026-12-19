@@ -89,6 +89,9 @@ internal class StageBinding(
     val keyLight: DirectionalLightComponent,
     val rimLight: DirectionalLightComponent,
     val warmLight: PointLightComponent,
+    val festiveGoldMaterials: List<PhysicallyBasedMaterial>,
+    val festiveRedMaterials: List<PhysicallyBasedMaterial>,
+    val treeColorMaterials: List<Pair<PhysicallyBasedMaterial, Color4>>,
 )
 
 private const val SNOW_MIN_Y = 0.05f
@@ -206,6 +209,20 @@ private fun Entity.addSnowField(count: Int): List<SnowFlake> {
  * entity has been added to the content.
  */
 internal fun buildStageBinding(root: Entity, withSnow: Boolean = true): StageBinding {
+    // 背景板与远景天空同时保留，均随 PortalWorld 裁剪。
+    if (root.findDeep("Stage_Backdrop") == null) {
+        root.addChild(Entity().apply {
+            setName("Stage_Backdrop")
+            components.set(TransformComponent().apply { setPosition(Vector3(0f, 1.55f, -3.08f)) })
+            components.set(ModelComponent(
+                MeshResource.createBox(Vector3(8.2f, 3.10f, 0.08f)),
+                UnlitMaterial.create(BlendingMode.OPAQUE).apply {
+                    setBaseColor(Color4(0.025f, 0.04f, 0.09f, 1f))
+                    setApplyToneMapping(false)
+                },
+            ))
+        })
+    }
     val hits = mutableMapOf<String, Entity>()
     val orbs = LinkedHashMap<Voice, Entity>()
     val orbMaterials = LinkedHashMap<Voice, List<PhysicallyBasedMaterial>>()
@@ -227,6 +244,28 @@ internal fun buildStageBinding(root: Entity, withSnow: Boolean = true): StageBin
 
     val starMaterials = mutableListOf<PhysicallyBasedMaterial>()
     for (nodeName in STAR_NODES) root.findDeep(nodeName)?.collectPbrMaterials(starMaterials)
+    val festiveGold = mutableListOf<PhysicallyBasedMaterial>()
+    val festiveRed = mutableListOf<PhysicallyBasedMaterial>()
+    val treeColors = mutableListOf<Pair<PhysicallyBasedMaterial, Color4>>()
+    for (tree in listOf("BigTreeL", "BigTreeR")) {
+        root.findDeep("${tree}_TreeLamp")?.collectPbrMaterials(festiveGold)
+        root.findDeep("${tree}_TreeStar")?.collectPbrMaterials(festiveGold)
+        for ((name, color) in listOf(
+            "Red" to Color4(1f, .12f, .20f, 1f),
+            "Green" to Color4(.15f, 1f, .38f, 1f),
+            "Cyan" to Color4(.15f, .70f, 1f, 1f),
+            "Violet" to Color4(.65f, .25f, 1f, 1f),
+        )) {
+            val materials = mutableListOf<PhysicallyBasedMaterial>()
+            root.findDeep("${tree}_TreeLamp$name")?.collectPbrMaterials(materials)
+            treeColors += materials.map { it to color }
+        }
+    }
+    for (row in 0..1) for (bulb in 0..8) {
+        root.findDeep("GarlandBulb${row}_$bulb")
+            ?.collectPbrMaterials(if (bulb % 2 == 0) festiveGold else festiveRed)
+    }
+    for (bulb in 0..24) root.findDeep("WallBulb$bulb")?.collectPbrMaterials(festiveGold)
     root.findDeep("TreeL_Top")?.positionOrNull()?.let {
         hits["HitStar"] = root.addHitProxy("HitStar", it.x, it.y, it.z, 0.32f)
     }
@@ -263,7 +302,8 @@ internal fun buildStageBinding(root: Entity, withSnow: Boolean = true): StageBin
         keyNode,
         keyNode.components.get(DirectionalLightComponent::class.java)!!,
         root.findDeep("CoolFillLight")!!.components.get(DirectionalLightComponent::class.java)!!,
-        root.findDeep("StageWarmGlow")!!.components.get(PointLightComponent::class.java)!!)
+        root.findDeep("StageWarmGlow")!!.components.get(PointLightComponent::class.java)!!,
+        festiveGold, festiveRed, treeColors)
 }
 
 class SymphonySession(

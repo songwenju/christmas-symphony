@@ -275,7 +275,8 @@ class ShowAudio(private val context: Context) {
                         val fi = (pos - finaleStartFrame).toInt()
                         if (fi in 0 until finaleFrames) {
                             for (m in 0 until STEM_COUNT) {
-                                sum += finaleStems[m][fi] * (finaleGain * FINALE_LEVEL * memberGain[m])
+                                sum += finaleStems[m][fi] * (finaleGain * FINALE_LEVEL *
+                                    (if (m == 2) 1.35f else 1f) * memberGain[m])
                             }
                         }
                     }
@@ -423,8 +424,8 @@ class ShowAudio(private val context: Context) {
         /** Set from LaunchActivity via the "dumpMix" intent extra to record the mix for analysis. */
         @Volatile
         var captureToFile = false
-        // Same trims as design/audio/gen_audio.py so the full-band mix never clips.
-        private val STEM_TRIMS = floatArrayOf(0.34f, 0.46f, 0.95f, 0.50f, 0.34f, 0.30f)
+        // Lift the drum solo; the finale has separately rendered stems and its own drum boost.
+        private val STEM_TRIMS = floatArrayOf(0.34f, 0.46f, 1.20f, 0.50f, 0.34f, 0.30f)
         private const val AMBIENCE_LEVEL = 0.55f
         private const val FINALE_LEVEL = 0.9f
     }

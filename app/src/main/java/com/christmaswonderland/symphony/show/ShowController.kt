@@ -1,6 +1,8 @@
 package com.christmaswonderland.symphony.show
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.util.Log
 import com.christmaswonderland.symphony.content.BandBinding
 import com.christmaswonderland.symphony.content.BandDirector
@@ -15,6 +17,7 @@ import com.pico.spatial.core.container.SpatialViewContent
 import com.pico.spatial.ui.geometry.Offset3D
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.ecs.SpotLightComponent
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
@@ -61,6 +64,14 @@ class ShowController(
     private var effects: ShowEffects? = null
     private var glowPortal: GlowPortal? = null
     private var greeting: Entity? = null
+    private var opening: Entity? = null
+    private var openingEmblem: Entity? = null
+    private var openingLight: Entity? = null
+    private var openingMusic: MediaPlayer? = null
+    private var hostPaused = false
+    private var interactionGuide: Entity? = null
+    private var guideDismissed = false
+    private var guidePresented = false
     private var audioPrepared = false
     private var started = false
     private var ticker: Job? = null
@@ -76,9 +87,76 @@ class ShowController(
     private val rimTintApplied = FloatArray(3) { -1f }
     private val warmTintApplied = FloatArray(3) { -1f }
     private var lastKeySweep = Float.NaN
+    private val entranceLights = mutableMapOf<Member, Entity>()
 
     init {
         ShowRuntime.active = this
+        startOpeningMusic()
+    }
+
+    private fun startOpeningMusic() {
+        if (openingMusic != null || started || hostPaused) return
+        val player = MediaPlayer()
+        openingMusic = player
+        try {
+            player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            context.assets.openFd("audio/keys.wav").use { player.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+            player.isLooping = true
+            player.setVolume(.35f, .35f)
+            player.setOnPreparedListener {
+                if (openingMusic === it && !started && !hostPaused) {
+                    it.start()
+                    Log.i(TAG, "opening music started")
+                }
+            }
+            player.setOnErrorListener { _, _, _ -> stopOpeningMusic(); true }
+            player.prepareAsync()
+        } catch (e: Exception) {
+            Log.w(TAG, "opening music unavailable", e)
+            stopOpeningMusic()
+        }
+    }
+
+    private fun stopOpeningMusic() {
+        openingMusic?.release()
+        openingMusic = null
+    }
+
+    internal fun attachOpening(entity: Entity, content: SpatialViewContent) {
+        entity.setName("ChristmasOpening")
+        entity.components.set(TransformComponent().apply { setPosition(Vector3(0f, .93f, -2.0f)) })
+        content.addEntity(entity)
+        opening = entity
+        entity.enabled = !started
+        Log.i(TAG, "opening title visible")
+    }
+
+    internal fun attachOpeningEmblem(entity: Entity, content: SpatialViewContent) {
+        openingEmblem = entity
+        content.addEntity(entity)
+        entity.enabled = !started
+        openingLight = Entity().apply {
+            setName("OpeningEmblemLight")
+            components.set(TransformComponent().apply {
+                setPosition(Vector3(0f, 2.58f, -1.2f))
+                setEulerAngles(EulerAngles(pitch = -50f))
+            })
+            components.set(SpotLightComponent(Color4(1f, .89f, .70f, 1f), 1400f, 3f, 35f, 55f, false))
+            enabled = !started
+            content.addEntity(this)
+        }
+        val transform = requireNotNull(entity.components.get(TransformComponent::class.java))
+        scope.launch {
+            val begin = android.os.SystemClock.elapsedRealtime()
+            while (isActive && !started) {
+                val t = (android.os.SystemClock.elapsedRealtime() - begin) / 1000.0
+                transform.setPosition(Vector3(0f, 1.58f + .018f*sin(t*1.7).toFloat(), -2.0f))
+                transform.setEulerAngles(EulerAngles(yaw = 9f*sin(t*.9).toFloat(), roll = 2f*sin(t*.7).toFloat()))
+                delay(33)
+            }
+            entity.enabled = false
+        }
     }
 
     suspend fun prepareAudio() {
@@ -105,7 +183,15 @@ class ShowController(
         greeting = entity
     }
 
-    internal fun attachStage(stageRoot: Entity, bandRoot: Entity, content: SpatialViewContent, labels: Map<Member, Entity>) {
+    internal fun attachInteractionGuide(entity: Entity, content: SpatialViewContent) {
+        entity.setName("ChristmasInteractionGuide")
+        entity.components.set(TransformComponent().apply { setPosition(Vector3(0f, .88f, -1.9f)) })
+        content.addEntity(entity)
+        interactionGuide = entity
+        entity.enabled = false
+    }
+
+    internal fun attachStage(stageRoot: Entity, bandRoot: Entity, content: SpatialViewContent, labels: Map<Member, Entity>, chairs: List<Entity>, blindBoxes: Entity) {
         stage = buildStageBinding(stageRoot, withSnow = false)
         val bb = buildBandBinding(bandRoot, stageRoot)
         bandBinding = bb
@@ -116,8 +202,22 @@ class ShowController(
                 }
             }
             band = BandDirector(bb, ShowTimeline.BEAT)
+            for (member in SHOW_MEMBERS) {
+                val rig = bb.rigs[member] ?: continue
+                val p = rig.basePosition
+                val light = Entity().apply {
+                    setName("EntranceLight${member.name}")
+                    components.set(TransformComponent().apply {
+                        setPosition(Vector3(p.x, p.y + 1.65f, p.z + .72f))
+                        setEulerAngles(EulerAngles(pitch = -60f, yaw = 0f, roll = 0f))
+                    })
+                    components.set(SpotLightComponent(Color4(1f,.98f,.96f,1f), 0f, 3f, 18f, 32f, false))
+                }
+                bandRoot.addChild(light)
+                entranceLights[member] = light
+            }
             band?.reset()
-            interaction = BandInteraction(bandRoot, bb, content, labels, audio)
+            interaction = BandInteraction(bandRoot, bb, content, labels, audio, chairs)
             for (member in SHOW_MEMBERS) {
                 bb.rigs[member]?.root?.components?.get(TransformComponent::class.java)
                     ?.setScaleVector(Vector3(0.001f, 0.001f, 0.001f))
@@ -128,13 +228,14 @@ class ShowController(
             components.set(TransformComponent().apply { setPosition(Vector3(0f, 0f, PortalUnfold.STAGE_DEPTH)) })
         }
         content.addEntity(audienceRoot)
-        effects = ShowEffects(stageRoot, audienceRoot)
+        effects = ShowEffects(stageRoot, audienceRoot, content, blindBoxes)
         Log.i(TAG, "show stage attached: band=${bb != null} members=${bb?.rigs?.keys?.map { it.title }}")
         maybeStart()
     }
 
     private fun maybeStart() {
-        if (!audioPrepared || started || stage == null || effects == null) return
+        if (!audioPrepared || started || hostPaused || stage == null || effects == null) return
+        stopOpeningMusic()
         audio.start()
         started = true
         marks.clear()
@@ -144,6 +245,8 @@ class ShowController(
     }
 
     private fun resetShow() {
+        guideDismissed = false
+        guidePresented = false
         greeting?.enabled = false
         interaction?.reset()
         effects?.reset()
@@ -190,6 +293,8 @@ class ShowController(
     }
 
     fun onHostPause() {
+        hostPaused = true
+        stopOpeningMusic()
         interaction?.reset()
         if (!started) return
         ticker?.cancel()
@@ -200,7 +305,13 @@ class ShowController(
     }
 
     fun onHostResume() {
-        if (!audioPrepared || started || stage == null) return
+        hostPaused = false
+        if (stage == null || !audioPrepared) {
+            startOpeningMusic()
+            return
+        }
+        if (started) return
+        stopOpeningMusic()
         audio.start()
         started = true
         marks.clear()
@@ -210,6 +321,7 @@ class ShowController(
     }
 
     fun dispose() {
+        stopOpeningMusic()
         interaction?.reset()
         ticker?.cancel()
         ticker = null
@@ -225,6 +337,9 @@ class ShowController(
     }
 
     private fun render(now: Double) {
+        opening?.enabled = !started
+        openingEmblem?.enabled = !started
+        openingLight?.enabled = !started
         val bb = bandBinding
         val sb = stage
         val fx = effects
@@ -243,11 +358,7 @@ class ShowController(
         // Music phase clock: stems start looping at DRUMMER_IN, the full song restarts at
         // ENSEMBLE_START. Passing this to BandDirector keeps drum/key/guitar beats locked to
         // the audio waveform instead of the wall clock.
-        val musicTime = when {
-            now < ShowTimeline.DRUMMER_IN -> 0.0
-            now < ShowTimeline.ENSEMBLE_START -> now - ShowTimeline.DRUMMER_IN
-            else -> now - ShowTimeline.ENSEMBLE_START
-        }
+        val musicTime = ShowChoreography.musicTime(now)
         val beatPos = (musicTime % ShowTimeline.BEAT) / ShowTimeline.BEAT
         val pulse = kotlin.math.exp(-beatPos * 4.5).toFloat()
         val climax = ShowChoreography.climax(now)
@@ -271,7 +382,9 @@ class ShowController(
                 interaction?.reset()
                 band?.reset()
             }
-            band?.bow(ShowChoreography.bow(now - ShowTimeline.FINALE_END))
+            val elapsed = now - ShowTimeline.FINALE_END
+            val step = (elapsed / .45).toFloat().coerceIn(0f, 1f)
+            band?.bow(ShowChoreography.bow(elapsed), step * step * (3f - 2f * step))
         } else band?.update(
             now = musicTime,
             phase = phase,
@@ -285,7 +398,7 @@ class ShowController(
         updateReveals(now)
         interaction?.update(active.filterTo(mutableSetOf()) {
             now >= enterTime(it) + 0.55 && now < ShowTimeline.FINALE_END
-        })
+        }, drumKitVisible = now >= ShowTimeline.DRUMMER_IN)
         updatePortal(bb, now, pulse, climax)
         updateWorld(now)
         updateGlow(sb, now, pulse, climax)
@@ -307,11 +420,22 @@ class ShowController(
             finaleElapsed = finaleElapsed,
             gust = 1f + 0.9f * climax,
         )
+        interactionGuide?.let { entity ->
+            val start = ShowTimeline.PORTAL_OPEN_END + .35
+            if (guidePresented && now >= start + 5.0 && !guideDismissed) {
+                guideDismissed = true
+            }
+            val visible = !guideDismissed && now >= start && now < start + 5.0
+            if (visible) guidePresented = true
+            if (visible) entity.components.get(TransformComponent::class.java)?.setPosition(
+                Vector3(0f, .88f, -1.9f))
+            if (entity.enabled != visible) entity.enabled = visible
+        }
         greeting?.let { entity ->
             val elapsed = now - ShowTimeline.GREETING_START
             val visible = elapsed >= 0.0 && now < ShowTimeline.SHOW_END
             if (visible) {
-                val scale = ShowChoreography.greetingScale(elapsed) * 0.9f
+                val scale = ShowChoreography.greetingScale(elapsed) * 1.05f
                 entity.components.get(TransformComponent::class.java)?.let {
                     it.setScaleVector(Vector3(scale, scale, scale))
                     it.setPosition(Vector3(0f, 1.10f + 0.10f * scale, -1.9f))
@@ -346,11 +470,20 @@ class ShowController(
         }
     }
 
-    internal fun acceptsDrag(entity: Entity) = started && interaction?.accepts(entity) == true
-    internal fun hover(id: Long?) { interaction?.hover(id) }
-    internal fun beginDrag(entity: Entity?) { if (started) interaction?.begin(entity) }
-    internal fun drag(delta: Offset3D) { interaction?.drag(delta) }
-    internal fun endDrag(cancel: Boolean = false) { interaction?.end(cancel) }
+    internal fun attachGiftHint(entity: Entity) { effects?.attachGiftHint(entity) }
+    internal fun acceptsGiftTap(entity: Entity) = started && effects?.acceptsGift(entity) == true
+    internal fun openGift(entity: Entity?) { if (started) effects?.openGift(entity) }
+    internal fun acceptsDrag(entity: Entity) = started && (interaction?.accepts(entity) == true || effects?.acceptsGift(entity) == true)
+    internal fun hover(id: Long?) { interaction?.hover(id); effects?.hoverGift(id) }
+    internal fun beginDrag(entity: Entity?) {
+        if (started && effects?.beginGiftDrag(entity) != true) interaction?.begin(entity)
+    }
+    internal fun drag(delta: Offset3D) {
+        if (effects?.isDraggingGift == true) effects?.dragGift(delta) else interaction?.drag(delta)
+    }
+    internal fun endDrag(cancel: Boolean = false) {
+        if (effects?.endGiftDrag(cancel) != true) interaction?.end(cancel)
+    }
 
     private fun enterTime(member: Member): Double = when (member) {
         Member.DRUMS -> ShowTimeline.DRUMMER_IN
@@ -395,6 +528,22 @@ class ShowController(
 
     /** Floor halos / riser ring wake up with each player; the tree stars and center halo top it off. */
     private fun updateGlow(sb: StageBinding, now: Double, pulse: Float, climax: Float) {
+        val festive = ShowChoreography.festiveLight(now)
+        val bulb = (festive / 2.4f).coerceIn(0f, 1f)
+        val warmBulb = Color4(bulb, .72f * bulb, .32f * bulb, 1f)
+        val redBulb = Color4(bulb, .18f * bulb, .25f * bulb, 1f)
+        for (material in sb.festiveGoldMaterials) material.setEmissiveColor(warmBulb)
+        for (material in sb.festiveRedMaterials) material.setEmissiveColor(redBulb)
+        for ((material, color) in sb.treeColorMaterials) {
+            material.setEmissiveColor(Color4(color.red * bulb, color.green * bulb, color.blue * bulb, 1f))
+        }
+        for ((member, entity) in entranceLights) {
+            val age = now - enterTime(member)
+            val reveal = (age / .45).toFloat().coerceIn(0f, 1f)
+            val intensity = if (member in interaction?.controlled.orEmpty()) 0f else
+                reveal * (180f + 320f * kotlin.math.exp(-age.coerceAtLeast(0.0) / 1.25).toFloat())
+            entity.components.get(SpotLightComponent::class.java)?.intensity = intensity
+        }
         val cue = ShowChoreography.lighting(now)
         if (abs(sb.keyLight.intensity - cue.key) > 4f) sb.keyLight.intensity = cue.key
         if (abs(sb.rimLight.intensity - cue.rim) > 4f) sb.rimLight.intensity = cue.rim

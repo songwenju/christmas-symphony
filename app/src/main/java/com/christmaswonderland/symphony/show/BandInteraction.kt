@@ -11,9 +11,6 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.ViewCoordinateSpace
-import com.pico.spatial.core.ecs.resource.MeshResource
-import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
-import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.geometry.Offset3D
 import kotlin.math.hypot
@@ -25,19 +22,35 @@ internal val BAND_NAMES = linkedMapOf(
     Member.VOCAL to "主唱：KOKIA",
 )
 
+// Floor + cushion top - seated hip height + a small contact clearance.
+internal const val STOOL_SEATED_ROOT_Y = .236f + .30f - .17f + .012f
+
 internal class BandInteraction(
     private val root: Entity,
     private val binding: BandBinding,
     private val content: SpatialViewContent,
     private val labels: Map<Member, Entity>,
     private val audio: ShowAudio,
+    chairs: List<Entity>,
 ) {
     private val state = SeatAssignments()
     private val chairPositions = listOf(
-        Vector3(-1.95f, 0.136f, -0.40f), Vector3(-1.95f, 0.136f, -1.20f),
-        Vector3(1.95f, 0.136f, -0.40f), Vector3(1.95f, 0.136f, -1.20f),
+        Vector3(-1.95f, STOOL_SEATED_ROOT_Y, -0.26f), Vector3(-1.95f, STOOL_SEATED_ROOT_Y, -1.06f),
+        Vector3(1.95f, STOOL_SEATED_ROOT_Y, -0.26f), Vector3(1.95f, STOOL_SEATED_ROOT_Y, -1.06f),
     )
     private val desired = mutableMapOf<Member, Vector3>()
+    // Same transform as the band, but outside PortalWorld so nearby musicians remain visible.
+    private val audienceRoot = Entity().apply {
+        setName("NearbyMusicians")
+        components.set(TransformComponent().apply {
+            val transform = root.components.get(TransformComponent::class.java)!!
+            setPosition(transform.position)
+            setEulerAngles(transform.eulerAngles)
+            setScaleVector(transform.scaleVector)
+        })
+        content.addEntity(this)
+    }
+    private val outsidePortal = mutableSetOf<Member>()
     private val returning = mutableSetOf<Member>()
     private val sitWeight = FloatArray(Member.entries.size)
     private val morphs = BAND_NAMES.keys.associateWith { member ->
@@ -73,7 +86,7 @@ internal class BandInteraction(
                 }
             }
         }
-        buildChairs()
+        buildChairs(chairs)
         labels.forEach { (member, label) ->
             root.addChild(label)
             hoverMembers[label.getUUID()] = member
@@ -100,7 +113,7 @@ internal class BandInteraction(
         val member = entity?.let { member(it.getUUID()) }?.takeIf { it in available } ?: return
         if (!state.begin(member)) return
         val p = binding.rigs.getValue(member).root.components.get(TransformComponent::class.java)!!.position
-        desired[member] = Vector3(p.x, p.y.coerceAtLeast(0.236f), p.z)
+        desired[member] = Vector3(p.x, p.y, p.z)
         syncAudio()
     }
 
@@ -114,17 +127,18 @@ internal class BandInteraction(
         val p = desired.getValue(member)
         desired[member] = Vector3(
             (p.x + localA.x - localB.x).coerceIn(-2.8f, 2.8f),
-            (p.y + localA.y - localB.y).coerceIn(0.236f, 1.3f),
-            (p.z + localA.z - localB.z).coerceIn(-3.0f, -0.3f),
+            (p.y + localA.y - localB.y).coerceIn(0.236f, 1.8f),
+            (p.z + localA.z - localB.z).coerceIn(-3.0f, 2.6f),
         )
     }
 
     fun end(cancel: Boolean = false) {
         val member = state.dragging ?: return
         val p = desired.getValue(member)
-        val chair = chairPositions.indices.minByOrNull { distance(p, chairPositions[it]) }
+        val chair = chairPositions.indices.filter { index -> state.seats.none { it.key != member && it.value == index } }
+            .minByOrNull { distance(p, chairPositions[it]) }
             ?.takeIf { distance(p, chairPositions[it]) < 0.55f }
-        if (cancel) state.cancel() else state.drop(chair, p.x in -1.7f..1.7f && p.z in -3.0f..-0.5f)
+        if (cancel) state.cancel() else state.drop(chair)
         desired[member] = state.seats[member]?.let { chairPositions[it] }
             ?: binding.rigs.getValue(member).basePosition
         returning += member
@@ -134,6 +148,7 @@ internal class BandInteraction(
 
     fun reset() {
         state.reset()
+        BAND_NAMES.keys.forEach { setAudienceLayer(it, false) }
         desired.clear()
         returning.clear()
         sitWeight.fill(0f)
@@ -146,9 +161,9 @@ internal class BandInteraction(
 
     private fun syncAudio() { BAND_NAMES.keys.forEach { audio.setMemberMuted(it, state.muted(it)) } }
 
-    fun update(active: Set<Member>) {
+    fun update(active: Set<Member>, drumKitVisible: Boolean = Member.DRUMS in active) {
         available = active
-        drumKit?.enabled = Member.DRUMS in active
+        drumKit?.enabled = drumKitVisible
         for (member in BAND_NAMES.keys) {
             val rig = binding.rigs[member] ?: continue
             rig.hit?.enabled = member in active
@@ -162,7 +177,8 @@ internal class BandInteraction(
                 val target = desired[member] ?: state.seats[member]?.let { chairPositions[it] } ?: rig.basePosition
                 val p = transform.position
                 val t = if (state.dragging == member) 1f else 0.22f
-                val y = (p.y + (target.y-p.y)*t).coerceAtLeast(0.236f - 0.10f * next)
+                val support = if (targetSit > 0f) STOOL_SEATED_ROOT_Y else 0.236f - 0.10f * next
+                val y = (p.y + (target.y-p.y)*t).coerceAtLeast(support)
                 transform.setPosition(Vector3(p.x + (target.x-p.x)*t, y, p.z + (target.z-p.z)*t))
                 transform.setEulerAngles(rig.baseRoot)
                 if (state.dragging != member && distance(transform.position, target) < 0.005f && kotlin.math.abs(transform.position.y-target.y) < 0.005f) {
@@ -171,6 +187,7 @@ internal class BandInteraction(
                 }
             }
             val p = transform.position
+            setAudienceLayer(member, p.z > 0.6f)
             rig.hit?.components?.get(TransformComponent::class.java)?.setPosition(Vector3(p.x, p.y+0.43f, p.z))
         }
         updateLabels()
@@ -188,29 +205,26 @@ internal class BandInteraction(
 
     /** Prevent the beat animation from resetting a dragged, seated or returning root. */
     val controlled: Set<Member> get() = muted + returning
+    private fun setAudienceLayer(member: Member, outside: Boolean) {
+        if ((member in outsidePortal) == outside) return
+        val parent = if (outside) audienceRoot else root
+        binding.rigs[member]?.let { rig ->
+            rig.root.setParent(parent)
+            rig.hit?.setParent(parent)
+        }
+        labels[member]?.setParent(parent)
+        if (outside) outsidePortal.add(member) else outsidePortal.remove(member)
+    }
     private fun distance(a: Vector3, b: Vector3) = hypot(a.x-b.x, a.z-b.z)
 
-    private fun buildChairs() {
-        val wood = PhysicallyBasedMaterial.create().apply { setBaseColor(Color4(0.20f, 0.075f, 0.035f, 1f)) }
-        val cushion = PhysicallyBasedMaterial.create().apply { setBaseColor(Color4(0.65f, 0.025f, 0.055f, 1f)) }
-        fun box(parent: Entity, name: String, p: Vector3, size: Vector3, mat: PhysicallyBasedMaterial) {
-            parent.addChild(Entity().apply {
-                setName(name)
-                components.set(TransformComponent().apply { setPosition(p) })
-                components.set(ModelComponent(MeshResource.createBox(size), mat))
-            })
-        }
+    private fun buildChairs(chairs: List<Entity>) {
+        require(chairs.size == chairPositions.size)
         chairPositions.forEachIndexed { i, p ->
-            val chair = Entity().apply {
+            val chair = chairs[i].apply {
                 setName("RestChair$i")
                 components.set(TransformComponent().apply { setPosition(Vector3(p.x, 0.236f, p.z)) })
             }
             root.addChild(chair)
-            box(chair, "Seat", Vector3(0f, 0.08f, 0.02f), Vector3(0.52f, 0.04f, 0.48f), cushion)
-            box(chair, "Back", Vector3(0f, 0.26f, -0.28f), Vector3(0.52f, 0.34f, 0.045f), wood)
-            for (x in listOf(-0.20f, 0.20f)) for (z in listOf(-0.16f, 0.20f)) {
-                box(chair, "Leg", Vector3(x, 0.03f, z), Vector3(0.035f, 0.06f, 0.035f), wood)
-            }
         }
     }
 }

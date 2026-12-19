@@ -4,6 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ShowChoreographyTest {
+    @Test fun festiveLightsFollowMusicRestartAndSettleAfterSong() {
+        assertEquals(.22f, ShowChoreography.festiveLight(3.9), 0f)
+        assertEquals(0.0, ShowChoreography.musicTime(4.0), 0.0)
+        assertEquals(0.0, ShowChoreography.musicTime(16.0), 0.0)
+        assertTrue(ShowChoreography.festiveLight(4.0) > ShowChoreography.festiveLight(4.375))
+        assertTrue(ShowChoreography.festiveLight(16.0) > ShowChoreography.festiveLight(16.375))
+        assertTrue("Tree bulbs must visibly dim between beats",
+            ShowChoreography.festiveLight(16.0) > 3 * ShowChoreography.festiveLight(16.6))
+        assertEquals(ShowChoreography.festiveLight(16.0), ShowChoreography.festiveLight(16.75), .001f)
+        assertTrue(ShowChoreography.festiveLight(37.0) > ShowChoreography.festiveLight(25.0))
+        for (i in 460..550) assertEquals(.85f, ShowChoreography.festiveLight(i / 10.0), 0f)
+    }
+
+    @Test fun blindBoxesShuffleAllFiguresIndependentlyOfPackaging() {
+        val first = blindBoxFigureOrder(kotlin.random.Random(1))
+        val second = blindBoxFigureOrder(kotlin.random.Random(2))
+        assertEquals((0..7).toList(), first.sorted())
+        assertEquals((0..7).toList(), second.sorted())
+        assertNotEquals(first, second)
+        assertEquals(listOf(2,2,2,2), first.groupingBy { it % 4 }.eachCount().toSortedMap().values.toList())
+    }
+
     @Test fun lightingBuildsAndSettlesWithoutAbruptChanges() {
         assertTrue(ShowChoreography.lighting(0.0).key < ShowChoreography.lighting(8.0).key)
         assertTrue(ShowChoreography.lighting(38.0).rim > ShowChoreography.lighting(20.0).rim)
@@ -23,7 +45,11 @@ class ShowChoreographyTest {
         assertEquals(0f, ShowChoreography.climax(43.0), 0f)
         assertEquals(1f, ShowChoreography.climax(38.0), 0f)
         assertTrue(ShowChoreography.lighting(38.0).rim > ShowChoreography.lighting(30.0).rim)
-        assertTrue(ShowChoreography.lighting(38.0).rimTint[0] > ShowChoreography.lighting(30.0).rimTint[0])
+        for (time in listOf(8.0, 20.0, 38.0, 49.0)) {
+            val light = ShowChoreography.lighting(time)
+            assertTrue("Key light must preserve skin color", light.keyTint[2] >= .95f)
+            assertTrue("Climax must not tint faces red", light.warmTint[1] >= .90f && light.warmTint[2] >= .85f)
+        }
         // 第二批礼物在副歌高潮段起飞, 和门洞外扩、灯扫、雪势增强同一拍。
         assertTrue(ShowChoreography.giftLaunches.drop(4).all { it in 18.0..24.0 })
         var last = ShowChoreography.lighting(0.0)
@@ -56,24 +82,48 @@ class ShowChoreographyTest {
         assertEquals(-90f, second.yaw+second.bodyYaw, 0f)
         assertEquals(0f, first.yaw, 0f)
         assertEquals(180f, second.yaw, 0f)
-        assertTrue(first.y > 3.95f)
+        assertTrue(first.y in 1.70f..2.45f)
+        assertEquals(.35f, first.z, .001f)
         assertTrue(requireNotNull(ShowChoreography.santa(7.0)).x > first.x)
         assertTrue(requireNotNull(ShowChoreography.santa(22.5)).x < second.x)
         assertNull(ShowChoreography.santa(0.0))
         assertNull(ShowChoreography.santa(30.0))
     }
 
-    @Test fun everyGiftTravelsTowardAudienceAndExpires() {
+    @Test fun santaDescendsOnBothPassesInFrontOfStage() {
+        for (start in listOf(ShowTimeline.SANTA_CROSSING_1_START, ShowTimeline.SANTA_CROSSING_2_START)) {
+            var previous = requireNotNull(ShowChoreography.santa(start))
+            assertEquals(2.45f, previous.y, .001f)
+            for (i in 1..899) {
+                val cue = requireNotNull(ShowChoreography.santa(start + i / 100.0))
+                assertTrue(cue.y <= previous.y)
+                assertTrue(cue.y >= 1.70f)
+                assertTrue(cue.z > 0f)
+                assertTrue(kotlin.math.abs(cue.y - previous.y) < .002f)
+                previous = cue
+            }
+            assertEquals(1.70f, previous.y, .001f)
+        }
+    }
+
+    @Test fun everyGiftTravelsTowardAudienceAndStaysFullSizeAfterLanding() {
         ShowChoreography.giftLaunches.forEachIndexed { i, launch ->
             assertNull(ShowChoreography.gift(i, launch-.01))
             val start = requireNotNull(ShowChoreography.gift(i,launch))
-            val end = requireNotNull(ShowChoreography.gift(i,launch+2.4))
-            assertTrue(end.z > start.z+4)
-            assertTrue("Presents must still reach the audience from the distant sky lane", end.z > 1.3f)
+            val end = requireNotNull(ShowChoreography.gift(i,launch+ShowChoreography.GIFT_FLIGHT_DURATION))
+            assertTrue(end.z > start.z+.4f)
+            assertTrue(start.z >= 1.15f)
+            assertTrue(kotlin.math.abs(end.x) <= 1.2f)
+            assertTrue("Presents must still reach the audience from the foreground lane", end.z > 1.3f)
             assertTrue(end.y < start.y)
-            assertTrue(end.y > .8)
-            assertTrue(end.scale in 0f..1f)
-            assertNull(ShowChoreography.gift(i,launch+2.5))
+            assertEquals(.34f, end.y, .001f)
+            assertEquals(1f, end.scale, 0f)
+            assertEquals(end, ShowChoreography.gift(i,launch+20.0))
+        }
+        val landings = ShowChoreography.giftLaunches.mapIndexed { i, t -> requireNotNull(ShowChoreography.gift(i,t+20.0)) }
+        assertEquals("Eight scattered depths instead of two rows", 8, landings.map { it.z }.distinct().size)
+        for (i in landings.indices) for (j in 0 until i) {
+            assertTrue("Landed presents must not overlap", kotlin.math.hypot(landings[i].x-landings[j].x,landings[i].z-landings[j].z)>=.40f)
         }
     }
 }
