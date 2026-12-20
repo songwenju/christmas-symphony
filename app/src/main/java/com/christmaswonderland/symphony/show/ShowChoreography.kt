@@ -55,6 +55,16 @@ internal object ShowChoreography {
 
     const val CLIMAX_START = 34.0
     const val CLIMAX_END = 42.0
+    data class SkyCue(val opacity: Float, val brightness: Float)
+
+    fun sky(now: Double): SkyCue {
+        // 门洞解除裁剪后从全透明淡入，避免在圆环消失时露出半亮的整片天空。
+        val opacity = smooth(((now - ShowTimeline.PORTAL_OPEN_END) / 1.5).coerceIn(0.0, 1.0))
+        val peak = climax(now)
+        // Unlit 基色在实机被限制到 0–1；日常留出亮度余量，高潮再增强。
+        return SkyCue(opacity, .75f + peak * (.20f + .03f * sin(now * PI * 2 / 1.5).toFloat()))
+    }
+
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
     fun bow(elapsed: Double): Float = when {
@@ -98,17 +108,10 @@ internal object ShowChoreography {
     /** 第二批礼物对准副歌高潮, 在灯光最亮、雪势最大时飞向观众。 */
     val giftLaunches = listOf(5.2, 6.0, 6.8, 7.6, 18.4, 19.15, 19.9, 20.65)
     const val GIFT_FLIGHT_DURATION = 3.6
-    private val giftLanding = run {
-        val random = java.util.Random(20261219L)
-        val places = ArrayList<Pair<Float, Float>>()
-        repeat(giftLaunches.size) {
-            var candidate: Pair<Float, Float>
-            do {
-                candidate = (random.nextFloat()*2.4f-1.2f) to (1.62f+random.nextFloat()*1.05f)
-            } while (places.any { (x,z) -> kotlin.math.hypot(x-candidate.first,z-candidate.second) < .40f })
-            places += candidate
-        }
-        places
+    // 观众层位于世界 z=-3.4；礼盒停在身前约70–85厘米，分层避免重叠。
+    private val giftLanding = List(giftLaunches.size) { index ->
+        val x = (index % 4 - 1.5f) * .24f
+        Triple(x, .90f + (index / 4) * .27f, 2.68f - kotlin.math.abs(x) * .12f + (index / 4) * .04f)
     }
     fun giftLandingYaw(index: Int) = ((index*137+29)%90-45).toFloat()
     data class GiftCue(val x: Float, val y: Float, val z: Float, val scale: Float, val spin: Float)
@@ -118,10 +121,10 @@ internal object ShowChoreography {
         if (age < 0) return null
         val santa = santa(launch) ?: return null
         val t = (age / GIFT_FLIGHT_DURATION).toFloat().coerceAtMost(1f)
-        val (targetX, targetZ) = giftLanding[index]
+        val (targetX, targetY, targetZ) = giftLanding[index]
         val launchZ = (santa.z + .25f).coerceAtLeast(1.15f)
         return GiftCue(santa.x + (targetX-santa.x)*t,
-            santa.y + .16f - (santa.y + .16f - .34f)*t*t,
+            santa.y + .16f - (santa.y + .16f - targetY)*t*t,
             launchZ + (targetZ - launchZ)*t,
             1f,
             t*(195f+index*31f))

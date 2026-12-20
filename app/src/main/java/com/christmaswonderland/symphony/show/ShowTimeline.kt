@@ -20,6 +20,10 @@ object ShowTimeline {
     /** 鼓手 enters and starts playing (drum stem starts here too). */
     const val DRUMMER_IN = 4.0
 
+    /** 引子最后一拍击锣；鼓手提前亮相，留出抬手时间。 */
+    const val INTRO_GONG = DRUMMER_IN - BEAT
+    const val DRUMMER_REVEAL = INTRO_GONG - BEAT
+
     /** 贝斯 enters; the bass stem and the keys background accompaniment start with him. */
     const val BASS_IN = 10.0
 

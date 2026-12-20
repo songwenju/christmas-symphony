@@ -25,6 +25,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -42,8 +43,9 @@ import com.christmaswonderland.symphony.show.ShowController
 import com.christmaswonderland.symphony.show.BAND_NAMES
 import com.christmaswonderland.symphony.game.Voice
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialPointerEvent
+import com.pico.spatial.ui.geometry.Offset3D
 import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
-import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.PortalWorldComponent
@@ -96,12 +98,13 @@ fun SymphonyStage() {
                         controller.hover(SpatialHoverTarget.entityId(event))
                     }
                     MotionEvent.ACTION_HOVER_EXIT -> controller.hover(null)
+                    MotionEvent.ACTION_CANCEL -> controller.endDrag(cancel = true)
                 }
             }
             .pointerInput(controller) {
                 detectSpatialDragGesture(
                     context = context,
-                    targetedToEntity = TargetEntity.any { controller.acceptsDrag(it) },
+                    targetedToEntity = TargetEntity.any { controller.acceptsDrag(it) && !controller.acceptsGiftTap(it) },
                     onDragStart = { _, value -> controller.beginDrag(value.targetEntity) },
                     onDragEnd = { controller.endDrag() },
                     onDragCancel = { controller.endDrag(cancel = true) },
@@ -109,8 +112,34 @@ fun SymphonyStage() {
                 )
             }
             .pointerInput(controller) {
-                detectSpatialTapGesture(context, TargetEntity.any { controller.acceptsGiftTap(it) }) {
-                    controller.openGift(it.targetEntity)
+                var pointer: PointerId? = null
+                var last = Offset3D.Zero
+                var beganAt = 0L
+                try {
+                    // 礼盒在捏下时立即锁定，不等待系统的拖拽阈值或 BEGIN 元数据。
+                    detectSpatialPointerEvent(context, TargetEntity.any { controller.acceptsGiftTap(it) }) { events ->
+                        for (event in events) {
+                            if (pointer == null && event.isDownEvent()) {
+                                pointer = event.pointerId
+                                last = event.position3D
+                                beganAt = event.uptimeMillis
+                                controller.beginDrag(event.targetedEntity)
+                                Log.i(TAG, "gift pinch down: target=${event.targetedEntity?.getName()} kind=${event.kind}")
+                            } else if (event.pointerId == pointer) {
+                                if (event.isUpEvent()) {
+                                    controller.endGiftPinch(event.uptimeMillis - beganAt)
+                                    pointer = null
+                                    Log.i(TAG, "gift pinch released")
+                                } else if (event.pressed) {
+                                    controller.drag(event.position3D - last)
+                                    last = event.position3D
+                                }
+                            }
+                        }
+                        true
+                    }
+                } finally {
+                    if (pointer != null) controller.endDrag(cancel = true)
                 }
             },
         attachments = {
@@ -130,20 +159,20 @@ fun SymphonyStage() {
                         verticalArrangement = Arrangement.Center) {
                         BasicText("伸出手，加入这场圣诞演出", maxLines = 1, softWrap = false,
                             style = TextStyle(color = Color(0xFF30233D), fontSize = 56.sp, lineHeight = 72.sp, fontWeight = FontWeight.Bold))
-                        BasicText("① 捏住人物拖近，松手回舞台\n② 拖到空凳旁松手，坐下并静音\n③ 捏住接盲盒，松手放下，点击开盖",
+                        BasicText("① 捏住人物拖近，松手回舞台\n② 拖到空凳旁松手，坐下并静音\n③ 看向盲盒捏住拖动，轻捏松开开盖",
                             maxLines = 3, softWrap = false,
                             style = TextStyle(color = Color(0xFF51415F), fontSize = 44.sp, lineHeight = 60.sp),
                             onTextLayout = { Log.d(TAG, "panel interaction guide: overflow=${it.hasVisualOverflow} size=${it.size}") })
                     }
                 }
             }
-            AttachmentPanel(GIFT_PANEL, size = IntSize(1100, 220)) {
+            AttachmentPanel(GIFT_PANEL, size = IntSize(1100, 300)) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                     Column(Modifier.fillMaxSize().background(Color(0xFFFFF3D9), RoundedCornerShape(20.dp))
                         .border(2.dp, Color(0xFFF5D06A), RoundedCornerShape(20.dp)).padding(28.dp),
                         verticalArrangement = Arrangement.Center) {
                         BasicText("圣诞老人送来的盲盒", style = TextStyle(color = Color(0xFF30233D), fontSize = 62.sp, fontWeight = FontWeight.Bold))
-                        BasicText("捏住接盲盒 · 点击开出 3D 乐手", style = TextStyle(color = Color(0xFF51415F), fontSize = 46.sp))
+                        BasicText("看向盲盒，捏住拖动\n轻捏松开，开出 3D 乐手", style = TextStyle(color = Color(0xFF51415F), fontSize = 46.sp))
                     }
                 }
             }
@@ -257,6 +286,7 @@ fun SymphonyStage() {
             // 门洞只改变可见区域；舞台和树的真实尺寸、相对位置始终固定。
             stageRoot?.let {
                 it.placeStage()
+                controller.attachSky(it, content)
                 world.addChild(it)
             }
             bandRoot?.let {

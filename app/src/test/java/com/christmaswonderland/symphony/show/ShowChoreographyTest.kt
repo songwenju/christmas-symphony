@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ShowChoreographyTest {
+    @Test fun skyFadesAfterPortalAndBrightensOnlyDuringClimax() {
+        val start = ShowTimeline.PORTAL_OPEN_END
+        assertEquals(0f, ShowChoreography.sky(0.0).opacity, 0f)
+        assertEquals(0f, ShowChoreography.sky(start).opacity, 0f)
+        assertEquals(.5f, ShowChoreography.sky(start + .75).opacity, .001f)
+        assertEquals(1f, ShowChoreography.sky(start + 1.5).opacity, .001f)
+        var previous = ShowChoreography.sky(0.0)
+        for (i in 1..5500) {
+            val cue = ShowChoreography.sky(i / 100.0)
+            assertTrue(cue.opacity >= previous.opacity && cue.opacity in 0f..1f)
+            assertTrue(kotlin.math.abs(cue.opacity - previous.opacity) < .011f)
+            assertTrue(kotlin.math.abs(cue.brightness - previous.brightness) < .01f)
+            previous = cue
+        }
+        assertEquals(.75f, ShowChoreography.sky(30.0).brightness, 0f)
+        assertTrue(ShowChoreography.sky(38.0).brightness > .92f)
+        assertEquals(.75f, ShowChoreography.sky(43.0).brightness, 0f)
+        assertEquals(0f, ShowChoreography.sky(0.0).opacity, 0f)
+    }
+
     @Test fun festiveLightsFollowMusicRestartAndSettleAfterSong() {
         assertEquals(.22f, ShowChoreography.festiveLight(3.9), 0f)
         assertEquals(0.0, ShowChoreography.musicTime(4.0), 0.0)
@@ -113,17 +133,17 @@ class ShowChoreographyTest {
             val end = requireNotNull(ShowChoreography.gift(i,launch+ShowChoreography.GIFT_FLIGHT_DURATION))
             assertTrue(end.z > start.z+.4f)
             assertTrue(start.z >= 1.15f)
-            assertTrue(kotlin.math.abs(end.x) <= 1.2f)
-            assertTrue("Presents must still reach the audience from the foreground lane", end.z > 1.3f)
+            assertTrue(kotlin.math.abs(end.x) <= .37f)
+            assertTrue("礼盒保持舒适交互距离", kotlin.math.hypot(end.x, end.z-3.4f) in .68f.. .85f)
             assertTrue(end.y < start.y)
-            assertEquals(.34f, end.y, .001f)
+            assertTrue("礼盒应停在腰胸之间而非地板", end.y in .89f..1.18f)
             assertEquals(1f, end.scale, 0f)
             assertEquals(end, ShowChoreography.gift(i,launch+20.0))
         }
         val landings = ShowChoreography.giftLaunches.mapIndexed { i, t -> requireNotNull(ShowChoreography.gift(i,t+20.0)) }
-        assertEquals("Eight scattered depths instead of two rows", 8, landings.map { it.z }.distinct().size)
         for (i in landings.indices) for (j in 0 until i) {
-            assertTrue("Landed presents must not overlap", kotlin.math.hypot(landings[i].x-landings[j].x,landings[i].z-landings[j].z)>=.40f)
+            val a = landings[i]; val b = landings[j]
+            assertTrue("分层礼盒不能重叠", kotlin.math.sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)+(a.z-b.z)*(a.z-b.z)) >= .23f)
         }
     }
 }

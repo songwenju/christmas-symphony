@@ -9,7 +9,10 @@ import com.christmaswonderland.symphony.content.BandBinding
 import com.christmaswonderland.symphony.game.Member
 import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.ModelComponent
+import com.pico.spatial.core.ecs.PortalWorldComponent
 import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
+import com.pico.spatial.core.ecs.resource.UnlitMaterial
+import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.container.SpatialViewContent
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
@@ -28,6 +31,44 @@ class GiftInteractionDeviceTest {
         isAccessible = true
     }.get(owner)
 
+    @Test fun pinchSessionLocksFlightAndShortReleaseOpens() {
+        val context = instrumentation.targetContext
+        instrumentation.startActivitySync(Intent(context, LaunchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        var show: ShowController? = null
+        val deadline = System.currentTimeMillis() + 25000
+        while (System.currentTimeMillis() < deadline) {
+            instrumentation.runOnMainSync { show = ShowRuntime.active?.takeIf { field(it, "started") == true } }
+            if (show != null) break
+            Thread.sleep(100)
+        }
+        val controller = requireNotNull(show)
+        val effects = field(controller, "effects") as ShowEffects
+        @Suppress("UNCHECKED_CAST") val gift = (field(effects, "gifts") as List<Entity>).first()
+        instrumentation.runOnMainSync {
+            (field(controller, "ticker") as kotlinx.coroutines.Job).cancel()
+            val render = controller.javaClass.getDeclaredMethod("render", Double::class.javaPrimitiveType).apply {
+                isAccessible = true
+            }
+            render.invoke(controller, ShowTimeline.ENSEMBLE_START + 6.0)
+            controller.beginDrag(gift)
+            assertTrue(effects.isDraggingGift)
+            val p = gift.components.get(TransformComponent::class.java)!!.position
+            render.invoke(controller, 25.0)
+            assertEquals("捏下锁定后不再跟随投递轨迹", p, gift.components.get(TransformComponent::class.java)!!.position)
+            controller.endGiftPinch(700)
+            assertFalse(effects.isDraggingGift)
+            assertFalse("长捏合松开仅放下", (field(effects, "openedGifts") as BooleanArray)[0])
+            controller.beginDrag(gift)
+            controller.endGiftPinch(100)
+            assertTrue("短捏合松开可以打开礼盒", (field(effects, "openedGifts") as BooleanArray)[0])
+            @Suppress("UNCHECKED_CAST") val second = (field(effects, "gifts") as List<Entity>)[1]
+            controller.beginDrag(second)
+            controller.endDrag(cancel = true)
+            controller.endGiftPinch(100)
+            assertFalse("取消捏合不能开盖", (field(effects, "openedGifts") as BooleanArray)[1])
+        }
+    }
+
     @Test fun boxHintStaysNearAndNeverReturnsAfterOpening() {
         val context = instrumentation.targetContext
         instrumentation.startActivitySync(Intent(context, LaunchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -45,17 +86,59 @@ class GiftInteractionDeviceTest {
         val hint = field(effects, "giftHint") as Entity
         instrumentation.runOnMainSync {
             (field(controller, "ticker") as kotlinx.coroutines.Job).cancel()
-            controller.javaClass.getDeclaredMethod("render", Double::class.javaPrimitiveType).apply {
+            val render = controller.javaClass.getDeclaredMethod("render", Double::class.javaPrimitiveType).apply {
                 isAccessible = true
-            }.invoke(controller, 25.0)
+            }
+            val sky = field(controller, "sky") as Entity
+            val skyModel = requireNotNull(sky.findDeep("VST_Sky")).components.get(ModelComponent::class.java)!!
+            val skyMaterial = skyModel.materials.first() as UnlitMaterial
+            val skyTexture = requireNotNull(skyMaterial.getBaseColorTexture())
+            render.invoke(controller, ShowTimeline.PORTAL_OPEN_END)
+            assertFalse("门洞展开完成时天空仍全透明", sky.enabled)
+            assertEquals(0f, skyMaterial.getOpacity(), .001f)
+            render.invoke(controller, ShowTimeline.PORTAL_OPEN_END + .75)
+            assertTrue("淡入中保持天空实体启用", sky.enabled)
+            assertEquals(BlendingMode.FADE, skyMaterial.getBlendingMode())
+            assertEquals(.5f, skyMaterial.getOpacity(), .001f)
+            render.invoke(controller, ShowTimeline.PORTAL_OPEN_END + 1.5)
+            assertEquals(1f, skyMaterial.getOpacity(), .001f)
+            render.invoke(controller, 38.0)
+            assertTrue("高潮增强贴图中的极光和星点", skyMaterial.getBaseColor().red > .92f)
+            assertEquals(ShowChoreography.sky(38.0).brightness, skyMaterial.getBaseColor().red, .001f)
+            render.invoke(controller, 43.0)
+            assertEquals("高潮结束平滑回到日常亮度", .75f, skyMaterial.getBaseColor().red, .001f)
+            assertSame("渐变始终保留原天空贴图", skyTexture, skyMaterial.getBaseColorTexture())
+            render.invoke(controller, 0.0)
+            assertFalse("重播时天空重新隐藏", sky.enabled)
+            assertEquals(0f, skyMaterial.getOpacity(), .001f)
+            render.invoke(controller, 25.0)
+            assertTrue("展开后天空完整显示", sky.enabled)
+            assertNotNull("天空保留原来的极光贴图模型", sky.findDeep("VST_Sky"))
+            val stageRoot = field(effects, "root") as Entity
+            val snow = (field(effects, "flakes") as List<*>).filterNotNull()
+            assertEquals("雪花数量保持性能预算", 420, snow.size)
+            assertTrue("雪花覆盖舞台两侧", snow.any { kotlin.math.abs(field(it, "baseX") as Float) > 5f })
+            assertTrue("雪花覆盖观众身后", snow.any { (field(it, "baseZ") as Float) > 4.4f })
+            val audience = field(effects, "audienceRoot") as Entity
+            assertTrue("雪花属于不被门洞裁剪的观众层",
+                snow.all { audience.getChildren().contains(field(it, "entity") as Entity) })
+            assertNull("天空不再属于被圆形门洞裁剪的舞台", stageRoot.findDeep("VST_Sky"))
+            assertNotNull("舞台背景板保持原样", stageRoot.findDeep("Stage_Backdrop"))
+            assertNull("展开后舞台也不再被门洞裁剪",
+                stageRoot.getParent()?.components?.get(PortalWorldComponent::class.java))
+            assertEquals("飞行和落地都使用小盲盒", BLIND_BOX_SCALE,
+                gift.components.get(TransformComponent::class.java)!!.scaleVector.x, .001f)
             controller.hover(null)
             assertTrue("First falling gift shows its hint without hovering", hint.enabled)
             gift.components.get(TransformComponent::class.java)!!.setPosition(Vector3(0f, 1.3f, 2.35f))
             controller.hover(gift.getUUID())
             assertTrue(hint.enabled)
-            val p = gift.components.get(TransformComponent::class.java)!!.position
             val h = hint.components.get(TransformComponent::class.java)!!.position
-            assertEquals("Hint sits just above the box", .30f, h.y-p.y, .001f)
+            assertEquals("提示固定在身前1.2米", 2.2f, h.z, .001f)
+            assertEquals(1.48f, h.y, .001f)
+            assertEquals(0f, h.x, .001f)
+            assertNull("提示不能截获礼盒输入", hint.components.get(CollisionComponent::class.java))
+            assertNull(hint.components.get(InteractableComponent::class.java))
             val body = requireNotNull(gift.findDeep("GiftBox0"))
             for (name in listOf("CartonSide0_1", "BlindBoxPrint0_1")) {
                 val material = requireNotNull(body.findDeep(name)).components.get(ModelComponent::class.java)!!.materials.first() as PhysicallyBasedMaterial
@@ -73,6 +156,9 @@ class GiftInteractionDeviceTest {
             controller.hover(gifts[1].getUUID())
             assertFalse("After the first opening, other closed boxes also stop showing instructions", hint.enabled)
             controller.beginDrag(gift)
+            controller.drag(Offset3D(0f, 0f, 0f))
+            assertEquals("抓取时不能突然恢复大尺寸", BLIND_BOX_SCALE,
+                gift.components.get(TransformComponent::class.java)!!.scaleVector.x, .001f)
             controller.endDrag()
             assertFalse("Dragging an opened box cannot restore the hint", hint.enabled)
             effects.update(25.5,0f,-1.0,9.5,0f)
@@ -102,7 +188,7 @@ class GiftInteractionDeviceTest {
             assertFalse("The 3D emblem disappears on the first scaling frame", (field(controller, "openingEmblem") as Entity).enabled)
             assertNull("Loading music stops before portal scaling", field(controller, "openingMusic"))
             val band = field(controller, "bandBinding") as BandBinding
-            for (time in listOf(0.0, ShowTimeline.DRUMMER_IN - .01, ShowTimeline.DRUMMER_IN + .6)) {
+            for (time in listOf(0.0, ShowTimeline.DRUMMER_REVEAL - .01, ShowTimeline.DRUMMER_IN + .6)) {
                 render.invoke(controller, time)
                 for (member in listOf(Member.DRUMS, Member.BASS, Member.LEAD_GUITAR, Member.VOCAL)) {
                     val scale = band.rigs[member]!!.root.components.get(TransformComponent::class.java)!!.scaleVector.x
@@ -193,7 +279,7 @@ class GiftInteractionDeviceTest {
             }
             fun move(target: Vector3) {
                 val space = content.localSpatialCoordinateSpace
-                fun pixel(p: Vector3) = content.convertPosition(root.convertPositionTo(p,space.origin),space,ViewCoordinateSpace.Local)
+                fun pixel(p: Vector3) = content.convertPosition(audience.convertPositionTo(p,space.origin),space,ViewCoordinateSpace.Local)
                 val p = pixel(transform.position)
                 val q = pixel(target)
                 controller.drag(Offset3D(q.x-p.x,q.y-p.y,q.z-p.z))
@@ -222,23 +308,23 @@ class GiftInteractionDeviceTest {
             assertNotNull(gift.components.get(CollisionComponent::class.java))
             frame(8.5)
             assertTrue("The approaching gift must leave the portal layer", audience.getChildren().contains(gift))
-            assertEquals(1f, transform.scaleVector.x, .001f)
+            assertEquals(BLIND_BOX_SCALE, transform.scaleVector.x, .001f)
             assertTrue(controller.acceptsDrag(gift))
             controller.hover(gift.getUUID())
             assertTrue((field(effects,"giftHint") as Entity).enabled)
             controller.beginDrag(gift)
             assertTrue(effects.isDraggingGift)
-            move(Vector3(0f,1.0f,2.6f))
+            move(Vector3(0f,1.0f,3.1f))
             controller.endDrag()
             frame(15.0)
-            assertEquals(2.6f,transform.position.z,.02f)
+            assertEquals("可以把礼盒拿到身前30厘米",3.1f,transform.position.z,.02f)
             assertEquals(1.0f,transform.position.y,.02f)
             assertTrue("A caught present must not disappear when its flight ends",gift.enabled)
             controller.beginDrag(gift)
             move(Vector3(1f,1.5f,2.1f))
             controller.endDrag(cancel=true)
             frame(16.0)
-            assertEquals(2.6f,transform.position.z,.02f)
+            assertEquals(3.1f,transform.position.z,.02f)
             assertTrue(controller.acceptsGiftTap(gift))
             controller.openGift(gift)
             assertFalse("Opening immediately clears the hint away from the lid", (field(effects,"giftHint") as Entity).enabled)
@@ -275,6 +361,11 @@ class GiftInteractionDeviceTest {
             assertEquals(1f,(field(effects,"giftOpenProgress") as FloatArray)[0],.001f)
             frame(25.0)
             assertTrue(gifts.all { it.enabled })
+            gifts.drop(1).forEach { present ->
+                val p = present.components.get(TransformComponent::class.java)!!.position
+                assertTrue("落点保持舒适交互距离", kotlin.math.hypot(p.x,p.z-3.4f) in .68f.. .85f)
+                assertTrue("落点保持腰胸高度", p.y in .89f..1.18f)
+            }
             gifts.forEach { controller.openGift(it) }
             frame(26.0)
             assertTrue("All eight random boxes can reveal their figures", surprises.all { it.enabled })

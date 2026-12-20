@@ -9,6 +9,7 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.PortalComponent
 import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.ecs.PortalWorldComponent
 import com.pico.spatial.core.ecs.portal.PortalBackgroundMode
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.PortalMaterial
@@ -16,7 +17,7 @@ import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
 import com.pico.spatial.core.math.Vector3
 import org.json.JSONObject
 
-/** 圆形门洞后半段提速，展开结束仍保留圆形裁剪。 */
+/** 圆形门洞用于入场，展开完成后转为无遮挡的完整圣诞空间。 */
 @OptIn(ExperimentalSpatialApi::class)
 internal class GlowPortal(context: Context, private val root: Entity, private val world: Entity) {
     private val data = JSONObject(context.assets.open("glow-portal.json").bufferedReader().use { it.readText() })
@@ -81,12 +82,18 @@ internal class GlowPortal(context: Context, private val root: Entity, private va
         val fade = (1.0 - tail*tail*(3.0 - 2.0*tail)).toFloat()
         frost.forEach { it.setOpacity(0.22f * fade) }
         if (now >= ShowTimeline.PORTAL_OPEN_END) {
-            // 保留门洞与 PortalWorld，结束时不会突然露出矩形场景边界。
-            listOf("GlowRim", "GlowHalo", "GlowFrost").forEach {
-                root.findDeep(it)?.components?.get(ModelComponent::class.java)?.isVisible = false
-            }
+            // 门洞的背景合成也会遮住门外天空；将舞台发布到主场景并关闭整个门洞。
+            world.components.remove(PortalWorldComponent::class.java)
+            root.enabled = false
             completed = true
-            Log.i("SymphonyShow", "Circular portal fully open: border alpha=$edgeAlpha; circular clipping retained; stage remains at fixed scale")
+            Log.i("SymphonyShow", "Portal fully open: stage and sky are no longer circularly clipped")
         }
+    }
+
+    /** 暂停后重新开场时恢复门洞，避免直接显示整片天空。 */
+    fun reset() {
+        if (completed) world.components.set(PortalWorldComponent())
+        root.enabled = true
+        completed = false
     }
 }

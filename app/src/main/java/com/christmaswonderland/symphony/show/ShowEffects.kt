@@ -26,6 +26,8 @@ import kotlin.math.sin
 
 private const val SNOW_MIN_Y = 0.05f
 private const val SNOW_HEIGHT = 5.8f
+// 盲盒与盒内手办统一缩小；碰撞体随父节点缩放，抓取时也保持此比例。
+internal const val BLIND_BOX_SCALE = .65f
 
 internal fun blindBoxFigureOrder(random: kotlin.random.Random = kotlin.random.Random.Default) =
     List(8) { it }.shuffled(random)
@@ -99,6 +101,7 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
     private var lastGiftElapsed = 0.0
     private var draggingGift: Int? = null
     private var giftDragOrigin: Vector3? = null
+    private var giftDragDistance = 0f
     private var hoveredGift: Int? = null
     private var giftHint: Entity? = null
     private var giftHintsDismissed = false
@@ -117,8 +120,8 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
     private var confettiVisible = false
 
     init {
-        // 门后的雪必须属于 PortalWorld；放在观众层会被门洞遮掉。
-        buildSnow(root)
+        // 雪从合奏开始，此时入场门洞已经关闭；观众层可覆盖舞台外和观众周围。
+        buildSnow(audienceRoot)
         // Santa crosses inside the portal's view; keep it in the same world as the stage.
         buildSanta(root)
         santaGlb?.setParent(root)
@@ -193,7 +196,7 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
                 components.set(TransformComponent())
                 components.set(InteractableComponent())
                 components.set(CollisionComponent(
-                    collisionShape = listOf(ShapeResource.createBox(Vector3(w+.06f, h+.10f, d+.06f))),
+                    collisionShape = listOf(ShapeResource.createBox(Vector3(.34f, .43f, .34f))),
                     physicsMaterial = PhysicsMaterialResource(),
                 ))
             }
@@ -261,7 +264,8 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
                 it.setPosition(Vector3(cue.x,cue.y,cue.z))
                 it.setEulerAngles(if (elapsed >= ShowChoreography.giftLaunches[index] + ShowChoreography.GIFT_FLIGHT_DURATION)
                     EulerAngles(yaw=ShowChoreography.giftLandingYaw(index)) else EulerAngles(pitch=cue.spin*.6f,yaw=cue.spin,roll=cue.spin*.35f))
-                it.setScaleVector(Vector3(cue.scale,cue.scale,cue.scale))
+                val scale = cue.scale * BLIND_BOX_SCALE
+                it.setScaleVector(Vector3(scale,scale,scale))
             }
             val visible = cue != null || caughtGifts[index] || draggingGift == index
             if (gift.enabled != visible) gift.enabled = visible
@@ -286,6 +290,13 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
         giftHint = entity
         if (entity.components.get(TransformComponent::class.java) == null) entity.components.set(TransformComponent())
         audienceRoot.addChild(entity)
+        // 提示固定在可阅读距离，并去掉输入碰撞，避免遮挡礼盒命中。
+        entity.components.get(TransformComponent::class.java)!!.apply {
+            setPosition(Vector3(0f, 1.48f, 2.2f))
+            setScaleVector(Vector3(.65f, .65f, .65f))
+        }
+        entity.components.remove(InteractableComponent::class.java)
+        entity.components.remove(CollisionComponent::class.java)
         entity.enabled = false
     }
 
@@ -300,20 +311,25 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
         if (draggingGift != null) return false
         draggingGift = index
         giftDragOrigin = gifts[index].components.get(TransformComponent::class.java)!!.position
+        giftDragDistance = 0f
         return true
     }
 
     fun dragGift(delta: Offset3D) {
         val index = draggingGift ?: return
         val space = content.localSpatialCoordinateSpace
-        fun local(p: Vector3) = root.convertPositionFrom(content.convertPosition(p, ViewCoordinateSpace.Local, space), space.origin)
+        fun local(p: Vector3) = audienceRoot.convertPositionFrom(content.convertPosition(p, ViewCoordinateSpace.Local, space), space.origin)
         val a = local(Vector3(delta.x,delta.y,delta.z))
         val b = local(Vector3(0f,0f,0f))
         gifts[index].components.get(TransformComponent::class.java)!!.apply {
             val p = position
-            setPosition(Vector3((p.x+a.x-b.x).coerceIn(-3f,3f), (p.y+a.y-b.y).coerceIn(.25f,2.5f), (p.z+a.z-b.z).coerceIn(1.15f,2.8f)))
+            setPosition(Vector3((p.x+a.x-b.x).coerceIn(-3f,3f), (p.y+a.y-b.y).coerceIn(.25f,2.5f), (p.z+a.z-b.z).coerceIn(1.15f,3.25f)))
+            giftDragOrigin?.let { origin ->
+                val q = position
+                giftDragDistance = maxOf(giftDragDistance, kotlin.math.sqrt((q.x-origin.x)*(q.x-origin.x)+(q.y-origin.y)*(q.y-origin.y)+(q.z-origin.z)*(q.z-origin.z)))
+            }
             setEulerAngles(EulerAngles())
-            setScaleVector(Vector3(1f,1f,1f))
+            setScaleVector(Vector3(BLIND_BOX_SCALE,BLIND_BOX_SCALE,BLIND_BOX_SCALE))
         }
         updateGiftHint()
     }
@@ -326,6 +342,13 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
         giftDragOrigin = null
         updateGiftHint()
         return true
+    }
+
+    fun endGiftPinch(durationMillis: Long) {
+        val index = draggingGift ?: return
+        val tap = durationMillis in 0..350 && giftDragDistance < .025f
+        endGiftDrag(cancel = false)
+        if (tap) openGift(gifts[index])
     }
 
     fun openGift(entity: Entity?) {
@@ -343,10 +366,6 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
         val hint = giftHint ?: return
         val index = draggingGift ?: hoveredGift ?: 0.takeIf { gifts.firstOrNull()?.enabled == true }
         val visible = !giftHintsDismissed && index != null && gifts[index].enabled && !openedGifts[index]
-        if (visible && index != null) {
-            val p = gifts[index].components.get(TransformComponent::class.java)!!.position
-            hint.components.get(TransformComponent::class.java)!!.setPosition(Vector3(p.x,p.y+.30f,p.z+.12f))
-        }
         hint.enabled = visible
     }
 
@@ -372,8 +391,14 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
 
     private fun buildSnow(root: Entity) {
         repeat(SNOW_COUNT) { index ->
-            val x = -4.0f + rnd.nextFloat() * 8.0f
-            val z = -4.6f + rnd.nextFloat() * 5.4f
+            // 一半保留舞台雪景密度，另一半扩到两侧及观众前后。
+            val nearStage = index % 2 == 0
+            var x = if (nearStage) -4f + rnd.nextFloat() * 8f else -6f + rnd.nextFloat() * 12f
+            val z = if (nearStage) -4.6f + rnd.nextFloat() * 5.4f else -5.5f + rnd.nextFloat() * 12f
+            // 本层原点在舞台，观众位于 z=3.4；避免雪花贴脸挡住视线。
+            if (kotlin.math.hypot(x, z + PortalUnfold.STAGE_DEPTH) < 1.2f) {
+                x = if (x < 0f) -1.2f else 1.2f
+            }
             val y0 = rnd.nextFloat() * SNOW_HEIGHT
             val speed = 0.42f + rnd.nextFloat() * 0.55f
             val sway = 0.10f + rnd.nextFloat() * 0.30f

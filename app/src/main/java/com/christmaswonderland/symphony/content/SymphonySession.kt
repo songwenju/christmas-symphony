@@ -209,7 +209,7 @@ private fun Entity.addSnowField(count: Int): List<SnowFlake> {
  * entity has been added to the content.
  */
 internal fun buildStageBinding(root: Entity, withSnow: Boolean = true): StageBinding {
-    // 背景板与远景天空同时保留，均随 PortalWorld 裁剪。
+    // 背景板保留在门内，远景天空由 ShowController 独立放到门洞外。
     if (root.findDeep("Stage_Backdrop") == null) {
         root.addChild(Entity().apply {
             setName("Stage_Backdrop")

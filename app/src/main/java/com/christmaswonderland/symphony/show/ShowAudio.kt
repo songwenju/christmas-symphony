@@ -39,6 +39,8 @@ class ShowAudio(private val context: Context) {
     private val muted = BooleanArray(STEM_COUNT)
     private val memberGain = FloatArray(STEM_COUNT) { 1f }
     private var portalOpen = FloatArray(0)
+    private var intro = FloatArray(0)
+    private var gong = FloatArray(0)
     private var harmony1 = FloatArray(0)
     private var harmony2 = FloatArray(0)
     private var confettiSfx = FloatArray(0)
@@ -101,6 +103,8 @@ class ShowAudio(private val context: Context) {
             finaleStems = arrayOf("vocal", "keys", "drums", "bass", "rhythm_guitar", "lead_guitar")
                 .map { readWav("audio/finale_$it.wav") }.toTypedArray()
             portalOpen = readWav("audio/portal_open.wav")
+            intro = readWav("audio/intro.wav")
+            gong = readWav("audio/gong.wav")
             harmony1 = readWav("audio/harmony_1.wav")
             harmony2 = readWav("audio/harmony_2.wav")
             confettiSfx = readWav("audio/confetti.wav")
@@ -138,9 +142,14 @@ class ShowAudio(private val context: Context) {
             stemStartFrame = secondsToFrames(ShowTimeline.DRUMMER_IN)
             finaleStartFrame = secondsToFrames(ShowTimeline.ENSEMBLE_START)
             // Cue gains stay below the music bus so a cue landing on the full band never clips.
-            oneShots += OneShot(portalOpen, secondsToFrames(ShowTimeline.PORTAL_OPEN_START), 0.80f, 0.80f, 0.02f)
-            oneShots += OneShot(harmony1, secondsToFrames(ShowTimeline.BASS_IN), 0.62f, 0.62f, 0.02f)
-            oneShots += OneShot(harmony2, secondsToFrames(ShowTimeline.LEAD_IN), 0.62f, 0.62f, 0.02f)
+            // 引子与鼓手共用采样时钟，第 4 秒正拍衔接，短尾音留在鼓点下面。
+            oneShots += OneShot(intro, 0L, 1.15f, 1.15f, 0.02f)
+            // 引子最后一拍击锣，尾音延续到鼓手的第一记鼓点。
+            oneShots += OneShot(gong, secondsToFrames(ShowTimeline.INTRO_GONG), 0.30f, 0.30f, 0.02f)
+            oneShots += OneShot(gong, secondsToFrames(ShowTimeline.FINALE_END), 0.52f, 0.52f, 0.02f)
+            oneShots += OneShot(portalOpen, secondsToFrames(ShowTimeline.PORTAL_OPEN_START), 0.35f, 0.35f, 0.02f)
+            oneShots += OneShot(harmony1, secondsToFrames(ShowTimeline.BASS_IN), 0.52f, 0.52f, 0.02f)
+            oneShots += OneShot(harmony2, secondsToFrames(ShowTimeline.LEAD_IN), 0.52f, 0.52f, 0.02f)
             oneShots += OneShot(confettiSfx, secondsToFrames(ShowTimeline.FINALE_END), 0.85f, 0.85f, 0.02f)
             val minBuf = AudioTrack.getMinBufferSize(
                 SAMPLE_RATE,
@@ -253,7 +262,7 @@ class ShowAudio(private val context: Context) {
                 ambTarget = when {
                     tNow >= ShowTimeline.SHOW_END - 0.8 -> 0f
                     tNow >= ShowTimeline.DRUMMER_IN -> 0.45f
-                    else -> 0.9f
+                    else -> 0.32f // 给引子的和弦、风铃留出空间。
                 }
                 finaleTarget = if (tNow >= ShowTimeline.ENSEMBLE_START && tNow < ShowTimeline.FINALE_END) 1f else 0f
                 for (i in 0 until BLOCK_FRAMES) {
@@ -425,7 +434,7 @@ class ShowAudio(private val context: Context) {
         @Volatile
         var captureToFile = false
         // Lift the drum solo; the finale has separately rendered stems and its own drum boost.
-        private val STEM_TRIMS = floatArrayOf(0.34f, 0.46f, 1.20f, 0.50f, 0.34f, 0.30f)
+        private val STEM_TRIMS = floatArrayOf(0.34f, 0.42f, 1.20f, 0.42f, 0.34f, 0.30f)
         private const val AMBIENCE_LEVEL = 0.55f
         private const val FINALE_LEVEL = 0.9f
     }

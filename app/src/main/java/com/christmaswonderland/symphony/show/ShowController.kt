@@ -9,6 +9,7 @@ import com.christmaswonderland.symphony.content.BandDirector
 import com.christmaswonderland.symphony.content.StageBinding
 import com.christmaswonderland.symphony.content.buildBandBinding
 import com.christmaswonderland.symphony.content.buildStageBinding
+import com.christmaswonderland.symphony.content.findDeep
 import com.christmaswonderland.symphony.game.Member
 import com.christmaswonderland.symphony.game.Phase
 import com.christmaswonderland.symphony.game.Voice
@@ -18,6 +19,8 @@ import com.pico.spatial.ui.geometry.Offset3D
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.SpotLightComponent
+import com.pico.spatial.core.ecs.resource.BlendingMode
+import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
@@ -59,15 +62,20 @@ class ShowController(
     private val audio = ShowAudio(context.applicationContext)
     private var stage: StageBinding? = null
     private var band: BandDirector? = null
+    private var drummerGong: DrummerGong? = null
     private var bandBinding: BandBinding? = null
     private var interaction: BandInteraction? = null
     private var effects: ShowEffects? = null
     private var glowPortal: GlowPortal? = null
+    private var sky: Entity? = null
+    private var skyMaterials = emptyList<UnlitMaterial>()
     private var greeting: Entity? = null
     private var opening: Entity? = null
     private var openingEmblem: Entity? = null
     private var openingLight: Entity? = null
     private var openingMusic: MediaPlayer? = null
+    private var fadingOpeningMusic: MediaPlayer? = null
+    private var openingMusicFade: Job? = null
     private var hostPaused = false
     private var interactionGuide: Entity? = null
     private var guideDismissed = false
@@ -101,7 +109,7 @@ class ShowController(
         try {
             player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-            context.assets.openFd("audio/keys.wav").use { player.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+            context.assets.openFd("audio/loading_bed.wav").use { player.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
             player.isLooping = true
             player.setVolume(.35f, .35f)
             player.setOnPreparedListener {
@@ -119,8 +127,40 @@ class ShowController(
     }
 
     private fun stopOpeningMusic() {
+        openingMusicFade?.cancel()
+        openingMusicFade = null
+        fadingOpeningMusic?.release()
+        fadingOpeningMusic = null
         openingMusic?.release()
         openingMusic = null
+    }
+
+    /** 加载铺底没有旋律句尾；正片开始时短暂重叠，避免硬切或等待额外一小节。 */
+    private fun fadeOpeningMusic() {
+        val player = openingMusic ?: return
+        openingMusic = null
+        if (!runCatching { player.isPlaying }.getOrDefault(false)) {
+            player.release()
+            return
+        }
+        fadingOpeningMusic = player
+        openingMusicFade = scope.launch {
+            try {
+                val begin = android.os.SystemClock.elapsedRealtime()
+                while (isActive) {
+                    val progress = ((android.os.SystemClock.elapsedRealtime() - begin) / 400f).coerceIn(0f, 1f)
+                    val gain = .35f * (1f - progress) * (1f - progress)
+                    if (runCatching { player.setVolume(gain, gain) }.isFailure || progress >= 1f) break
+                    delay(16)
+                }
+            } finally {
+                // 暂停或销毁会同步释放；这里仅释放仍属于本次淡出的播放器。
+                if (fadingOpeningMusic === player) {
+                    fadingOpeningMusic = null
+                    player.release()
+                }
+            }
+        }
     }
 
     internal fun attachOpening(entity: Entity, content: SpatialViewContent) {
@@ -175,6 +215,32 @@ class ShowController(
         glowPortal = GlowPortal(context.applicationContext, root, world)
     }
 
+    /** 天空独立于门洞世界，保留贴图并用材质透明度淡入。 */
+    internal fun attachSky(stageRoot: Entity, content: SpatialViewContent) {
+        val dome = stageRoot.findDeep("VST_Sky") ?: return
+        val skyRoot = Entity().apply {
+            setName("ChristmasDistantSky")
+            components.set(TransformComponent())
+            enabled = false
+        }
+        content.addEntity(skyRoot)
+        skyRoot.addChild(dome)
+        // 主场景的远裁面比门内近；天空球包围观众并保持在可见距离内。
+        dome.components.get(TransformComponent::class.java)?.apply {
+            setPosition(Vector3(0f, 1.6f, 0f))
+            setScaleVector(Vector3(12f, 12f, 12f))
+        }
+        stageRoot.findDeep("VST_Stars")?.let { skyRoot.addChild(it) }
+        skyMaterials = requireNotNull(dome.components.get(ModelComponent::class.java)).materials.map {
+            (it as UnlitMaterial).apply {
+                setBlendingMode(BlendingMode.FADE)
+                setDepthWrite(false)
+                setOpacity(0f)
+            }
+        }
+        sky = skyRoot
+    }
+
     internal fun attachGreeting(entity: Entity, content: SpatialViewContent) {
         entity.setName("ChristmasGreeting")
         entity.enabled = false
@@ -202,6 +268,7 @@ class ShowController(
                 }
             }
             band = BandDirector(bb, ShowTimeline.BEAT)
+            drummerGong = bb.rigs[Member.DRUMS]?.let { DrummerGong(it) }
             for (member in SHOW_MEMBERS) {
                 val rig = bb.rigs[member] ?: continue
                 val p = rig.basePosition
@@ -235,8 +302,8 @@ class ShowController(
 
     private fun maybeStart() {
         if (!audioPrepared || started || hostPaused || stage == null || effects == null) return
-        stopOpeningMusic()
         audio.start()
+        fadeOpeningMusic()
         started = true
         marks.clear()
         resetShow()
@@ -245,6 +312,7 @@ class ShowController(
     }
 
     private fun resetShow() {
+        glowPortal?.reset()
         guideDismissed = false
         guidePresented = false
         greeting?.enabled = false
@@ -311,8 +379,8 @@ class ShowController(
             return
         }
         if (started) return
-        stopOpeningMusic()
         audio.start()
+        fadeOpeningMusic()
         started = true
         marks.clear()
         resetShow()
@@ -395,10 +463,11 @@ class ShowController(
             drivePortal = false,
             controlled = interaction?.controlled.orEmpty(),
         )
+        drummerGong?.update(now)
         updateReveals(now)
         interaction?.update(active.filterTo(mutableSetOf()) {
             now >= enterTime(it) + 0.55 && now < ShowTimeline.FINALE_END
-        }, drumKitVisible = now >= ShowTimeline.DRUMMER_IN)
+        }, drumKitVisible = now >= ShowTimeline.DRUMMER_REVEAL)
         updatePortal(bb, now, pulse, climax)
         updateWorld(now)
         updateGlow(sb, now, pulse, climax)
@@ -484,9 +553,10 @@ class ShowController(
     internal fun endDrag(cancel: Boolean = false) {
         if (effects?.endGiftDrag(cancel) != true) interaction?.end(cancel)
     }
+    internal fun endGiftPinch(durationMillis: Long) { effects?.endGiftPinch(durationMillis) }
 
     private fun enterTime(member: Member): Double = when (member) {
-        Member.DRUMS -> ShowTimeline.DRUMMER_IN
+        Member.DRUMS -> ShowTimeline.DRUMMER_REVEAL
         Member.BASS -> ShowTimeline.BASS_IN
         Member.LEAD_GUITAR -> ShowTimeline.LEAD_IN
         Member.VOCAL -> ShowTimeline.ENSEMBLE_START
@@ -496,6 +566,13 @@ class ShowController(
     /** 舞台始终固定；展开由 Glow 原始形变门洞控制。 */
     private fun updateWorld(now: Double) {
         glowPortal?.update(now)
+        val cue = ShowChoreography.sky(now)
+        skyMaterials.forEach {
+            it.setOpacity(cue.opacity)
+            // 极光与远景星点烘焙在同一贴图，高潮时统一增强并轻微闪烁。
+            it.setBaseColor(Color4(cue.brightness, cue.brightness, cue.brightness, 1f))
+        }
+        sky?.enabled = cue.opacity > 0f
     }
 
     /** 传送门圆环随世界展开点亮, 合奏时放大, 副歌高潮再向前推一圈。 */
