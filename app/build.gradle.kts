@@ -44,6 +44,12 @@ android {
     }
 }
 
+// Vibe Lab passes `-x lintVitalRelease`; an exact name avoids ambiguous
+// matching against the generated ChinaRelease lint tasks.
+tasks.register("lintVitalRelease") {
+    dependsOn("lintVitalChinaRelease")
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(platform(libs.spatial.bom))
