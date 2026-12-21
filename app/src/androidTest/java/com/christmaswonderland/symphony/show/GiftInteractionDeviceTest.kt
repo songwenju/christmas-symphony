@@ -361,10 +361,10 @@ class GiftInteractionDeviceTest {
             assertEquals(1f,(field(effects,"giftOpenProgress") as FloatArray)[0],.001f)
             frame(25.0)
             assertTrue(gifts.all { it.enabled })
-            gifts.drop(1).forEach { present ->
+            gifts.drop(1).forEachIndexed { index, present ->
                 val p = present.components.get(TransformComponent::class.java)!!.position
-                assertTrue("落点保持舒适交互距离", kotlin.math.hypot(p.x,p.z-3.4f) in .68f.. .85f)
-                assertTrue("落点保持腰胸高度", p.y in .89f..1.18f)
+                assertTrue("第一批在前，第二批在后", if (index + 1 < 4) p.z in 2.63f..2.68f else p.z in 2.34f..2.40f)
+                assertEquals("两批盲盒保持相同高度", .90f, p.y, .001f)
             }
             gifts.forEach { controller.openGift(it) }
             frame(26.0)

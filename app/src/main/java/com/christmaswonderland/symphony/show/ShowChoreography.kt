@@ -108,10 +108,11 @@ internal object ShowChoreography {
     /** 第二批礼物对准副歌高潮, 在灯光最亮、雪势最大时飞向观众。 */
     val giftLaunches = listOf(5.2, 6.0, 6.8, 7.6, 18.4, 19.15, 19.9, 20.65)
     const val GIFT_FLIGHT_DURATION = 3.6
-    // 观众层位于世界 z=-3.4；礼盒停在身前约70–85厘米，分层避免重叠。
+    // 两批同高、前后错开；观众层位于世界 z=-3.4，第二批更靠近舞台。
     private val giftLanding = List(giftLaunches.size) { index ->
-        val x = (index % 4 - 1.5f) * .24f
-        Triple(x, .90f + (index / 4) * .27f, 2.68f - kotlin.math.abs(x) * .12f + (index / 4) * .04f)
+        val batch = index / 4
+        val x = (index % 4 - 1.5f) * .24f + batch * .12f
+        Triple(x, .90f, 2.68f - kotlin.math.abs(x) * .12f - batch * .28f)
     }
     fun giftLandingYaw(index: Int) = ((index*137+29)%90-45).toFloat()
     data class GiftCue(val x: Float, val y: Float, val z: Float, val scale: Float, val spin: Float)

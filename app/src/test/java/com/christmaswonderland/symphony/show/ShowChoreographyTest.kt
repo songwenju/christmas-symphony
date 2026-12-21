@@ -133,17 +133,21 @@ class ShowChoreographyTest {
             val end = requireNotNull(ShowChoreography.gift(i,launch+ShowChoreography.GIFT_FLIGHT_DURATION))
             assertTrue(end.z > start.z+.4f)
             assertTrue(start.z >= 1.15f)
-            assertTrue(kotlin.math.abs(end.x) <= .37f)
-            assertTrue("礼盒保持舒适交互距离", kotlin.math.hypot(end.x, end.z-3.4f) in .68f.. .85f)
+            assertTrue(kotlin.math.abs(end.x) <= .49f)
+            assertTrue("第一批在前，第二批在后", if (i < 4) end.z in 2.63f..2.68f else end.z in 2.34f..2.40f)
             assertTrue(end.y < start.y)
-            assertTrue("礼盒应停在腰胸之间而非地板", end.y in .89f..1.18f)
+            assertEquals("两批礼盒同高，不上下叠放", .90f, end.y, .001f)
             assertEquals(1f, end.scale, 0f)
             assertEquals(end, ShowChoreography.gift(i,launch+20.0))
         }
         val landings = ShowChoreography.giftLaunches.mapIndexed { i, t -> requireNotNull(ShowChoreography.gift(i,t+20.0)) }
+        for (i in 0..3) {
+            assertTrue("第二批放到第一批后面", landings[i+4].z < landings[i].z - .25f)
+            assertEquals("前后两批横向错开", .12f, landings[i+4].x - landings[i].x, .001f)
+        }
         for (i in landings.indices) for (j in 0 until i) {
             val a = landings[i]; val b = landings[j]
-            assertTrue("分层礼盒不能重叠", kotlin.math.sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)+(a.z-b.z)*(a.z-b.z)) >= .23f)
+            assertTrue("前后错开礼盒不能重叠", kotlin.math.hypot(a.x-b.x,a.z-b.z) >= .23f)
         }
     }
 }
