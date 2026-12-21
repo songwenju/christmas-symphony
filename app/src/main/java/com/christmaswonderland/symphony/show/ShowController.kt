@@ -504,7 +504,7 @@ class ShowController(
             val elapsed = now - ShowTimeline.GREETING_START
             val visible = elapsed >= 0.0 && now < ShowTimeline.SHOW_END
             if (visible) {
-                val scale = ShowChoreography.greetingScale(elapsed) * 1.05f
+                val scale = ShowChoreography.greetingScale(elapsed) * 1.5f
                 entity.components.get(TransformComponent::class.java)?.let {
                     it.setScaleVector(Vector3(scale, scale, scale))
                     it.setPosition(Vector3(0f, 1.10f + 0.10f * scale, -1.9f))

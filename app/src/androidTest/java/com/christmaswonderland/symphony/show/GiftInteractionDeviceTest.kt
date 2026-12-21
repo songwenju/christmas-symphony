@@ -129,14 +129,23 @@ class GiftInteractionDeviceTest {
             assertEquals("飞行和落地都使用小盲盒", BLIND_BOX_SCALE,
                 gift.components.get(TransformComponent::class.java)!!.scaleVector.x, .001f)
             controller.hover(null)
-            assertTrue("First falling gift shows its hint without hovering", hint.enabled)
+            assertTrue("First landed gift shows its hint without hovering", hint.enabled)
             gift.components.get(TransformComponent::class.java)!!.setPosition(Vector3(0f, 1.3f, 2.35f))
             controller.hover(gift.getUUID())
             assertTrue(hint.enabled)
             val h = hint.components.get(TransformComponent::class.java)!!.position
-            assertEquals("提示固定在身前1.2米", 2.2f, h.z, .001f)
-            assertEquals(1.48f, h.y, .001f)
+            assertEquals("提示紧靠第一个盲盒前侧", 2.47f, h.z, .001f)
+            assertEquals("提示位于第一个盲盒上方", 1.55f, h.y, .001f)
             assertEquals(0f, h.x, .001f)
+            controller.hover(gifts[1].getUUID())
+            assertEquals("看向其他盒子时提示仍跟随第一个", h,
+                hint.components.get(TransformComponent::class.java)!!.position)
+            gift.components.get(TransformComponent::class.java)!!.setPosition(Vector3(.2f, .65f, 2.6f))
+            controller.hover(null)
+            val movedHint = hint.components.get(TransformComponent::class.java)!!.position
+            assertEquals(.2f, movedHint.x, .001f)
+            assertEquals("盒子下移时提示同步下移", .9f, movedHint.y, .001f)
+            assertEquals(2.72f, movedHint.z, .001f)
             assertNull("提示不能截获礼盒输入", hint.components.get(CollisionComponent::class.java))
             assertNull(hint.components.get(InteractableComponent::class.java))
             val body = requireNotNull(gift.findDeep("GiftBox0"))
@@ -204,7 +213,11 @@ class GiftInteractionDeviceTest {
             for (name in listOf("BigTreeL", "BigTreeR")) {
                 val tree = requireNotNull(root.findDeep(name))
                 assertFalse("Old sparse needles must not render", tree.components.get(ModelComponent::class.java)!!.isVisible)
-                val generated = requireNotNull(tree.findDeep("Tripo$name"))
+                val generated = requireNotNull(tree.findDeep("Reference$name"))
+                assertEquals("Tree, star and lamps share the smaller scale", .85f,
+                    generated.components.get(TransformComponent::class.java)!!.scaleVector.y, .001f)
+                assertNotNull("Reference fir has a full opaque canopy", generated.findDeep("FullFirCanopy"))
+                assertNotNull("Reference fir has short needle detail", generated.findDeep("ShortFirNeedles"))
                 for (suffix in listOf("", "Red", "Green", "Cyan", "Violet")) {
                     assertNotNull("Rhythm lights share the generated tree hierarchy", generated.findDeep("${name}_TreeLamp$suffix"))
                     assertFalse("Legacy floating lamps stay hidden", requireNotNull(tree.findDeep("Legacy${name}_TreeLamp$suffix")).enabled)
@@ -294,19 +307,12 @@ class GiftInteractionDeviceTest {
             }
             repeat(6) { index ->
                 val original = requireNotNull(root.findDeep("Gift$index"))
-                assertTrue("Stage-side decorations remain enabled", original.enabled)
-                val decoration = requireNotNull(original.components.get(ModelComponent::class.java))
-                assertTrue("Batched traditional gifts must actually render", decoration.isVisible)
-                assertTrue("Traditional gifts batch their small surfaces", decoration.materials.size <= 9)
-                val p = original.components.get(TransformComponent::class.java)!!.position
-                assertTrue("Decorations gather closer to the center on the floor", kotlin.math.abs(p.x) in 2.0f..2.5f && p.z > .6f && p.y < .2f)
+                assertTrue("Default stage gifts retain the model's original layout", original.enabled)
                 assertNull("Stage decoration must not be interactive", original.components.get(InteractableComponent::class.java))
                 assertFalse(controller.acceptsGiftTap(original))
-                assertNull("Stage-side decorations use traditional gifts", original.findDeep("BlindBox${index+8}"))
-                assertNotNull("Traditional gifts retain their ribbon bows", original.findDeep("GiftKnot$index"))
             }
             assertNotNull(gift.components.get(CollisionComponent::class.java))
-            frame(8.5)
+            frame(9.0)
             assertTrue("The approaching gift must leave the portal layer", audience.getChildren().contains(gift))
             assertEquals(BLIND_BOX_SCALE, transform.scaleVector.x, .001f)
             assertTrue(controller.acceptsDrag(gift))
@@ -314,11 +320,14 @@ class GiftInteractionDeviceTest {
             assertTrue((field(effects,"giftHint") as Entity).enabled)
             controller.beginDrag(gift)
             assertTrue(effects.isDraggingGift)
+            move(Vector3(0f, -1f, .68f))
+            assertEquals("Dragging down cannot push the box through the deck", .235f,
+                transform.position.y - .147f * BLIND_BOX_SCALE, .001f)
             move(Vector3(0f,1.0f,3.1f))
             controller.endDrag()
             frame(15.0)
             assertEquals("可以把礼盒拿到身前30厘米",3.1f,transform.position.z,.02f)
-            assertEquals(1.0f,transform.position.y,.02f)
+            assertEquals("Released box rests on the ground outside the stage", .147f * BLIND_BOX_SCALE,transform.position.y,.02f)
             assertTrue("A caught present must not disappear when its flight ends",gift.enabled)
             controller.beginDrag(gift)
             move(Vector3(1f,1.5f,2.1f))
@@ -363,8 +372,8 @@ class GiftInteractionDeviceTest {
             assertTrue(gifts.all { it.enabled })
             gifts.drop(1).forEachIndexed { index, present ->
                 val p = present.components.get(TransformComponent::class.java)!!.position
-                assertTrue("第一批在前，第二批在后", if (index + 1 < 4) p.z in 2.63f..2.68f else p.z in 2.34f..2.40f)
-                assertEquals("两批盲盒保持相同高度", .90f, p.y, .001f)
+                assertTrue("第一批在前，第二批在后", if (index + 1 < 4) p.z in 2.18f..2.28f else p.z in 1.75f..1.83f)
+                assertEquals("放大后的盲盒底部贴住地面", 0f, p.y - .147f * BLIND_BOX_SCALE, .001f)
             }
             gifts.forEach { controller.openGift(it) }
             frame(26.0)

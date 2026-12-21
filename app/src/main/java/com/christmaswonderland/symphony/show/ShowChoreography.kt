@@ -108,11 +108,24 @@ internal object ShowChoreography {
     /** 第二批礼物对准副歌高潮, 在灯光最亮、雪势最大时飞向观众。 */
     val giftLaunches = listOf(5.2, 6.0, 6.8, 7.6, 18.4, 19.15, 19.9, 20.65)
     const val GIFT_FLIGHT_DURATION = 3.6
-    // 两批同高、前后错开；观众层位于世界 z=-3.4，第二批更靠近舞台。
+    // 两批礼盒落在台阶外的台前地面，不占舞台，也不靠抬高中心悬空。
+    const val GIFT_BASE_Y = 0f
+    const val GIFT_LANDING_Y = GIFT_BASE_Y + .147f * BLIND_BOX_SCALE
     private val giftLanding = List(giftLaunches.size) { index ->
         val batch = index / 4
-        val x = (index % 4 - 1.5f) * .24f + batch * .12f
-        Triple(x, .90f, 2.68f - kotlin.math.abs(x) * .12f - batch * .28f)
+        val x = listOf(0f, -.40f, .40f, .80f)[index % 4] - batch * .20f
+        Triple(x, GIFT_LANDING_Y, 2.28f - kotlin.math.abs(x) * .12f - batch * .45f)
+    }
+    // 台面、舞台本体、两级台阶及舞台外地面；留出盒子半径避免边沿穿模。
+    fun giftFloorY(x: Float, z: Float): Float {
+        val radius = kotlin.math.hypot(x, z + 1.85f) - .16f
+        return when {
+            radius <= 2.88f -> .235f
+            radius <= 2.95f -> .22f
+            radius <= 3.18f -> .14f
+            radius <= 3.42f -> .07f
+            else -> 0f
+        }
     }
     fun giftLandingYaw(index: Int) = ((index*137+29)%90-45).toFloat()
     data class GiftCue(val x: Float, val y: Float, val z: Float, val scale: Float, val spin: Float)

@@ -26,8 +26,8 @@ import kotlin.math.sin
 
 private const val SNOW_MIN_Y = 0.05f
 private const val SNOW_HEIGHT = 5.8f
-// 盲盒与盒内手办统一缩小；碰撞体随父节点缩放，抓取时也保持此比例。
-internal const val BLIND_BOX_SCALE = .65f
+// 盲盒与盒内手办共用比例；碰撞体随父节点缩放，拖动时保持同一尺寸。
+internal const val BLIND_BOX_SCALE = 1.0f
 
 internal fun blindBoxFigureOrder(random: kotlin.random.Random = kotlin.random.Random.Default) =
     List(8) { it }.shuffled(random)
@@ -126,13 +126,6 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
         buildSanta(root)
         santaGlb?.setParent(root)
         buildConfetti(audienceRoot)
-        // Traditional ribbon gifts sit on the floor beside the stage, clear of performers.
-        val decor = listOf(Vector3(-2.10f,.165f,.88f), Vector3(-2.49f,.135f,.70f),
-            Vector3(-2.27f,.155f,1.14f), Vector3(2.10f,.135f,.88f),
-            Vector3(2.49f,.115f,.70f), Vector3(2.27f,.145f,1.14f))
-        decor.forEachIndexed { index,p -> root.findDeep("Gift$index")?.let { gift ->
-            gift.components.get(TransformComponent::class.java)?.setPosition(p)
-        } }
         buildGiftRain(audienceRoot)
         prepareGreetingArm()
         prepareDeerLegs()
@@ -290,9 +283,8 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
         giftHint = entity
         if (entity.components.get(TransformComponent::class.java) == null) entity.components.set(TransformComponent())
         audienceRoot.addChild(entity)
-        // 提示固定在可阅读距离，并去掉输入碰撞，避免遮挡礼盒命中。
+        // 提示跟随第一个盲盒，并去掉输入碰撞，避免遮挡礼盒命中。
         entity.components.get(TransformComponent::class.java)!!.apply {
-            setPosition(Vector3(0f, 1.48f, 2.2f))
             setScaleVector(Vector3(.65f, .65f, .65f))
         }
         entity.components.remove(InteractableComponent::class.java)
@@ -323,7 +315,10 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
         val b = local(Vector3(0f,0f,0f))
         gifts[index].components.get(TransformComponent::class.java)!!.apply {
             val p = position
-            setPosition(Vector3((p.x+a.x-b.x).coerceIn(-3f,3f), (p.y+a.y-b.y).coerceIn(.25f,2.5f), (p.z+a.z-b.z).coerceIn(1.15f,3.25f)))
+            val x = (p.x+a.x-b.x).coerceIn(-3f,3f)
+            val z = (p.z+a.z-b.z).coerceIn(-.9f,3.25f)
+            val bottom = ShowChoreography.giftFloorY(x,z) + .147f * BLIND_BOX_SCALE
+            setPosition(Vector3(x, (p.y+a.y-b.y).coerceIn(bottom,2.5f), z))
             giftDragOrigin?.let { origin ->
                 val q = position
                 giftDragDistance = maxOf(giftDragDistance, kotlin.math.sqrt((q.x-origin.x)*(q.x-origin.x)+(q.y-origin.y)*(q.y-origin.y)+(q.z-origin.z)*(q.z-origin.z)))
@@ -337,7 +332,13 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
     fun endGiftDrag(cancel: Boolean): Boolean {
         val index = draggingGift ?: return false
         if (cancel) giftDragOrigin?.let { gifts[index].components.get(TransformComponent::class.java)!!.setPosition(it) }
-        else caughtGifts[index] = true
+        else {
+            caughtGifts[index] = true
+            gifts[index].components.get(TransformComponent::class.java)!!.apply {
+                val p = position
+                setPosition(Vector3(p.x, ShowChoreography.giftFloorY(p.x,p.z) + .147f * BLIND_BOX_SCALE, p.z))
+            }
+        }
         draggingGift = null
         giftDragOrigin = null
         updateGiftHint()
@@ -364,9 +365,14 @@ internal class ShowEffects(private val root: Entity, private val audienceRoot: E
 
     private fun updateGiftHint() {
         val hint = giftHint ?: return
-        val index = draggingGift ?: hoveredGift ?: 0.takeIf { gifts.firstOrNull()?.enabled == true }
-        val visible = !giftHintsDismissed && index != null && gifts[index].enabled && !openedGifts[index]
+        val gift = gifts.firstOrNull()
+        val landed = lastGiftElapsed >= ShowChoreography.giftLaunches.first() + ShowChoreography.GIFT_FLIGHT_DURATION
+        val visible = landed && !giftHintsDismissed && gift?.enabled == true && !openedGifts[0]
         hint.enabled = visible
+        if (visible) {
+            val p = requireNotNull(gift).components.get(TransformComponent::class.java)!!.position
+            hint.components.get(TransformComponent::class.java)!!.setPosition(Vector3(p.x, p.y + .25f, p.z + .12f))
+        }
     }
 
     private fun luxury(r: Float, g: Float, b: Float, metallic: Float = .10f, roughness: Float = .38f) =

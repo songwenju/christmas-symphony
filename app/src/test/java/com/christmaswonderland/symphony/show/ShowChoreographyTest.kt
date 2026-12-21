@@ -131,23 +131,32 @@ class ShowChoreographyTest {
             assertNull(ShowChoreography.gift(i, launch-.01))
             val start = requireNotNull(ShowChoreography.gift(i,launch))
             val end = requireNotNull(ShowChoreography.gift(i,launch+ShowChoreography.GIFT_FLIGHT_DURATION))
-            assertTrue(end.z > start.z+.4f)
+            assertTrue(end.z > start.z+.3f)
             assertTrue(start.z >= 1.15f)
-            assertTrue(kotlin.math.abs(end.x) <= .49f)
-            assertTrue("第一批在前，第二批在后", if (i < 4) end.z in 2.63f..2.68f else end.z in 2.34f..2.40f)
+            assertTrue(kotlin.math.abs(end.x) <= .81f)
+            if (i == 0) assertEquals("第一个盒子落在正中", 0f, end.x, .001f)
+            assertTrue("第一批在前，第二批在后", if (i < 4) end.z in 2.18f..2.28f else end.z in 1.75f..1.83f)
             assertTrue(end.y < start.y)
-            assertEquals("两批礼盒同高，不上下叠放", .90f, end.y, .001f)
+            assertEquals("盲盒底部贴住地面", 0f, end.y - .147f * BLIND_BOX_SCALE, .001f)
+            assertTrue("整个盲盒位于台阶外", kotlin.math.hypot(end.x, end.z + 1.85f) - .16f > 3.42f)
             assertEquals(1f, end.scale, 0f)
             assertEquals(end, ShowChoreography.gift(i,launch+20.0))
         }
         val landings = ShowChoreography.giftLaunches.mapIndexed { i, t -> requireNotNull(ShowChoreography.gift(i,t+20.0)) }
         for (i in 0..3) {
-            assertTrue("第二批放到第一批后面", landings[i+4].z < landings[i].z - .25f)
-            assertEquals("前后两批横向错开", .12f, landings[i+4].x - landings[i].x, .001f)
+            assertTrue("第二批与第一批拉开距离", landings[i+4].z < landings[i].z - .42f)
+            assertEquals("前后两批横向错开", -.20f, landings[i+4].x - landings[i].x, .001f)
         }
         for (i in landings.indices) for (j in 0 until i) {
             val a = landings[i]; val b = landings[j]
-            assertTrue("前后错开礼盒不能重叠", kotlin.math.hypot(a.x-b.x,a.z-b.z) >= .23f)
+            assertTrue("每个礼盒周围留出独立操作空间", kotlin.math.hypot(a.x-b.x,a.z-b.z) >= .38f)
         }
+    }
+
+    @Test fun droppedGiftsRestOnTheirActualSupportSurface() {
+        assertEquals(.235f, ShowChoreography.giftFloorY(0f,.68f), .001f)
+        assertEquals(.14f, ShowChoreography.giftFloorY(0f,1.4f), .001f)
+        assertEquals(.07f, ShowChoreography.giftFloorY(0f,1.65f), .001f)
+        assertEquals(0f, ShowChoreography.giftFloorY(0f,3.1f), .001f)
     }
 }

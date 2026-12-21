@@ -159,7 +159,7 @@ fun SymphonyStage() {
                         verticalArrangement = Arrangement.Center) {
                         BasicText("伸出手，加入这场圣诞演出", maxLines = 1, softWrap = false,
                             style = TextStyle(color = Color(0xFF30233D), fontSize = 56.sp, lineHeight = 72.sp, fontWeight = FontWeight.Bold))
-                        BasicText("① 捏住人物拖近，松手回舞台\n② 拖到空凳旁松手，坐下并静音\n③ 看向盲盒捏住拖动，轻捏松开开盖",
+                        BasicText("① 捏住人物拖近，松手回舞台\n② 拖到空凳旁松手，坐下并静音\n③ 盲盒落地后，轻捏松开开盖",
                             maxLines = 3, softWrap = false,
                             style = TextStyle(color = Color(0xFF51415F), fontSize = 44.sp, lineHeight = 60.sp),
                             onTextLayout = { Log.d(TAG, "panel interaction guide: overflow=${it.hasVisualOverflow} size=${it.size}") })
@@ -172,7 +172,7 @@ fun SymphonyStage() {
                         .border(2.dp, Color(0xFFF5D06A), RoundedCornerShape(20.dp)).padding(28.dp),
                         verticalArrangement = Arrangement.Center) {
                         BasicText("圣诞老人送来的盲盒", style = TextStyle(color = Color(0xFF30233D), fontSize = 62.sp, fontWeight = FontWeight.Bold))
-                        BasicText("看向盲盒，捏住拖动\n轻捏松开，开出 3D 乐手", style = TextStyle(color = Color(0xFF51415F), fontSize = 46.sp))
+                        BasicText("盲盒落地后，轻捏松开\n开出 3D 乐手，可捏住拖动", style = TextStyle(color = Color(0xFF51415F), fontSize = 46.sp))
                     }
                 }
             }
@@ -198,7 +198,7 @@ fun SymphonyStage() {
                     }
                 }
             }
-            AttachmentPanel(GREETING_PANEL, size = IntSize(1400, 500)) {
+            AttachmentPanel(GREETING_PANEL, size = IntSize(1400, 720)) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                     val colors = listOf(0xFFD54860,0xFFA87513,0xFF28865C,0xFF247FAD,0xFF8460BC,0xFFC95683)
                     val message = buildAnnotatedString {
@@ -207,7 +207,7 @@ fun SymphonyStage() {
                         }
                     }
                     Column(Modifier.fillMaxSize().background(Color(0xFFFFF3D9), RoundedCornerShape(32.dp))
-                        .border(3.dp, Color(0xFFF5D06A), RoundedCornerShape(32.dp)).padding(40.dp),
+                        .border(3.dp, Color(0xFFF5D06A), RoundedCornerShape(32.dp)).padding(horizontal = 40.dp, vertical = 100.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         BasicText("★  ★  ★  ★  ★", maxLines = 1, softWrap = false,
                             style = TextStyle(color = Color(0xFFB88726), fontSize = 48.sp, lineHeight = 64.sp))
@@ -234,7 +234,7 @@ fun SymphonyStage() {
             // Show the small portal while independent stage assets load concurrently.
             val portal = async { loadAsset("glow-portal.glb") }
             val emblem = async { loadAsset("christmas-opening-emblem.glb") }
-            val treeLoads = List(2) { async { loadAsset("tripo-lit-fir.glb") } }
+            val treeLoads = List(2) { async { loadAsset("reference-christmas-fir.glb") } }
             val stage = async {
                 try { loadAsset("christmas-stage.glb") }
                 catch (t: Exception) {
@@ -271,7 +271,11 @@ fun SymphonyStage() {
                     val oldTree = requireNotNull(stageEntity.findDeep(name))
                     oldTree.components.get(ModelComponent::class.java)?.isVisible = false
                     oldTree.findDeep("${name}_TreeStar")?.components?.get(ModelComponent::class.java)?.isVisible = false
-                    val tree = treeLoads[index].await().apply { setName("Tripo$name") }
+                    val tree = treeLoads[index].await().apply {
+                        setName("Reference$name")
+                        requireNotNull(components.get(TransformComponent::class.java))
+                            .setScaleVector(Vector3(.85f, .85f, .85f))
+                    }
                     for (suffix in listOf("", "Red", "Green", "Cyan", "Violet")) {
                         oldTree.findDeep("${name}_TreeLamp$suffix")?.let { lamp ->
                             lamp.enabled = false
